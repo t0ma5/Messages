@@ -12,7 +12,7 @@ Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. N
 - **Search** in all conversations or in one.
 - **Delete with undo** for 5 seconds. After that a message is gone for good.
 - **Block** numbers with the list of the phone.
-- **Export and import**: writes the format of [Fossify Messages](https://github.com/FossifyOrg/Messages), reads that and the XML of SMS Backup & Restore. The file is not encrypted.
+- **Export and import**: writes a JSON file that some other SMS apps can read too, and reads that and the XML of SMS Backup & Restore. The file is not encrypted.
 - **Links** open only after you have seen the whole address.
 
 Messages stay in Android's own store. Changing to this app or away from it loses nothing.
@@ -29,8 +29,7 @@ The plan and the choices behind it are in [docs/PLAN.md](docs/PLAN.md).
 
 ## Licence
 
-[AGPL-3.0](LICENSE). Work of others in it, which keeps its own licence:
+[AGPL-3.0](LICENSE). Work of others in it keeps its own licence. The full list is in the app: Settings, Licences. Among it:
 
-- The backup format, and rules for message states, follow [Fossify Messages](https://github.com/FossifyOrg/Messages), [GPL-3.0](docs/GPL-3.0.txt)
 - The font Montserrat, [SIL Open Font License](docs/OFL.txt)
 - The phone icon from [Feather](https://feathericons.com), MIT, and the mark of GitHub from Octicons, MIT

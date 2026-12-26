@@ -40,6 +40,12 @@ fun SettingsPage(app: MessagesApp, access: Access, messages: Messages, openLicen
         if (!app.open(intent)) messages.show(cantOpen)
     }
 
+    // Without a browser the address can still be typed in elsewhere
+    val noBrowser = stringResource(R.string.no_browser, REPOSITORY.removePrefix("https://"))
+    fun openPage(address: String) {
+        if (!app.open(Intent(Intent.ACTION_VIEW, Uri.parse(address)))) messages.show(noBrowser)
+    }
+
     // A phone without an app for files
     fun choose(launch: () -> Unit) = try {
         launch()
@@ -81,11 +87,11 @@ fun SettingsPage(app: MessagesApp, access: Access, messages: Messages, openLicen
             // The browser opens it: this app can't go online, so it can't look by itself either
             val version = remember { app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty() }
             Press(stringResource(R.string.updates), stringResource(R.string.updates_note, version)) {
-                open(Intent(Intent.ACTION_VIEW, Uri.parse("$REPOSITORY/releases/latest")))
+                openPage("$REPOSITORY/releases/latest")
             }
             Press(stringResource(R.string.licences), stringResource(R.string.licences_note), onClick = openLicences)
             Press(stringResource(R.string.github), REPOSITORY.removePrefix("https://"), R.drawable.ic_github) {
-                open(Intent(Intent.ACTION_VIEW, Uri.parse(REPOSITORY)))
+                openPage(REPOSITORY)
             }
         }
     }

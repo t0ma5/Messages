@@ -165,9 +165,10 @@
     <string name="needs_sms_app">Make this the SMS app first</string>
     <string name="about">About</string>
     <string name="updates">Check for updates</string>
-    <string name="updates_note">Version %s. Opens the browser.</string>
+    <string name="updates_note">Running version %s. Tap to see the latest release.</string>
     <string name="licences">Licences</string>
     <string name="licences_note">Whose work is in this app</string>
     <string name="licences_text">Messages is free software under the AGPL-3.0. You may use, study, share and change it.\n\nIts rules for texts, files and message states follow Fossify Messages, GPL-3.0.\n\nFont: Montserrat, SIL Open Font License 1.1.\n\nThe phone icon: Feather, MIT. The mark of GitHub: Octicons, MIT.\n\nJetpack Compose, AndroidX and Kotlin: Apache License 2.0.\n\nThe full texts are with the source.</string>
-    <string name="github">Source on GitHub</string>
+    <string name="github">Source code on GitHub</string>
+    <string name="no_browser">No browser here. The address: %s</string>
 </resources>
