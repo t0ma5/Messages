@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -67,7 +68,8 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
         }
     }
     val today = LocalDate.now()
-    val mark = SpanStyle(background = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f))
+    // Bright and a little heavier: a gray behind it would make it harder to read
+    val mark = SpanStyle(MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
     Column(Modifier.fillMaxSize().statusBarsPadding().besideCutout()) {
         SearchRow(words, { words = it }, stringResource(R.string.search), stringResource(R.string.close_search), back)
         val messages = found?.filterNot { app.library.isHidden(it.message) }
