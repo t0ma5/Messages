@@ -76,9 +76,9 @@ jobs:
           name: lint
           path: app/build/reports
 
-  # Pull requests get no key and no APK
+  # With the signing secrets: the release. Without them: a test version, "messages.app.debug", which is signed with
+  # another key each time, so the one before must be removed from the phone first.
   build:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -102,16 +102,24 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          test -n "$KEYSTORE_BASE64" || { echo "The signing secrets are missing"; exit 1; }
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::The signing secrets are missing, so this is only a test version"
+            echo "KIND=debug" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "KIND=release" >> "$GITHUB_ENV"
           echo "$KEYSTORE_BASE64" | base64 -d > keystore.jks
           printf '%s\n' "keyAlias=$KEY_ALIAS" "keyPassword=$KEY_PASSWORD" "storeFile=keystore.jks" "storePassword=$KEYSTORE_PASSWORD" > keystore.properties
       - name: Build the APK
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew "assemble${KIND^}" --no-daemon
       - name: Remove the signing key
         if: always()
         run: rm -f keystore.jks keystore.properties
       - name: Name the APK
-        run: mkdir dist && cp app/build/outputs/apk/release/app-release.apk "dist/Messages_0.1.${GITHUB_RUN_NUMBER}.apk"
+        run: |
+          mkdir dist
+          if [ "$KIND" = release ]; then END=""; else END="-test"; fi
+          cp "app/build/outputs/apk/$KIND/app-$KIND.apk" "dist/Messages_0.1.${GITHUB_RUN_NUMBER}$END.apk"
       - name: Check that the app can't go online
         run: |
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions dist/*.apk | tee permissions.txt
