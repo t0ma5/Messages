@@ -5,6 +5,7 @@ import android.Manifest.permission.READ_SMS
 import android.app.role.RoleManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Looper
 import android.provider.Telephony.Sms
 import android.view.inspector.WindowInspector
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -73,16 +75,36 @@ class ScreensTest {
 
     private fun waitForText(text: String) = waitFor { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
-    private fun picture(name: String) {
+    private fun picture(name: String): Bitmap {
         rule.waitForIdle()
+        lateinit var image: Bitmap
         val file = File(System.getProperty("screenshots")!!, "$name.png").apply { parentFile!!.mkdirs() }
         rule.runOnUiThread {
             // The window in front, for example a menu
             val view = WindowInspector.getGlobalWindowViews().last { it.width > 0 && it.height > 0 }
-            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(image))
             file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+        return image
+    }
+
+    // How light the pixels of the menu icon and the bar around it are
+    private fun menuIcon(name: String): List<Int> {
+        val area = rule.onNodeWithContentDescription("Menu").fetchSemanticsNode().boundsInRoot
+        val image = picture(name)
+        return (area.left.toInt() until area.right.toInt()).flatMap { x ->
+            (area.top.toInt() until area.bottom.toInt()).map { y -> Color.red(image.getPixel(x, y)) }
+        }
+    }
+
+    @Test
+    fun `icons can be seen on the bars, dark and light`() {
+        waitForText("Great. The way")
+        // Material draws them black if the theme doesn't say otherwise
+        assertTrue(menuIcon("icons-dark").any { it > 200 })
+        rule.runOnUiThread { app.settings.light = true }
+        assertTrue(menuIcon("icons-light").any { it < 60 })
     }
 
     @Test
