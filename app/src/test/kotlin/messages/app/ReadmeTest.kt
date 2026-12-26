@@ -33,10 +33,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-private const val EMMA = "+358401111111"
-private const val OSCAR = "+358402222222"
-private const val MUM = "+358403333333"
-private const val LEO = "+358404444444"
+// Numbers that are kept free for films and books, so they belong to nobody
+private const val EMMA = "+447700900142"
+private const val OSCAR = "+447700900187"
+private const val MUM = "+447700900115"
+private const val LEO = "+447700900163"
 
 private val people = mapOf(EMMA to "Emma", OSCAR to "Oscar", MUM to "Mum", LEO to "Leo")
 
@@ -92,7 +93,7 @@ class ReadmeTest {
             got(LEO, "The bike is fixed. You can pick it up whenever you like", 3 * day)
             FakeTelephony.mms(listOf(EMMA, OSCAR), OSCAR, "Who has the board game?", now - 4 * day)
             got("Dentist", "See you on Tuesday at 10:30", 6 * day)
-            wrote("+358405555555", "The last train goes at 23:40", 8 * day)
+            wrote("+447700900129", "The last train goes at 23:40", 8 * day)
         }
     }
 
