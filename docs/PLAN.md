@@ -1,8 +1,7 @@
 # Plan
 
-Messages (`messages.app`) is a new, simple SMS app for Android 11 and up, arm64. It has the look of Gallery and NoteSync, and takes
-[Fossify Messages](https://github.com/FossifyOrg/Messages) 1.10.3 as its guide for what an SMS app must do. English only, dark by
-default. No internet permission, no Google Play services, no ads, no tracking.
+Messages (`messages.app`) is a new, simple SMS app for Android 11 and up, arm64. It has the look of Gallery and NoteSync.
+English only, dark by default. No internet permission, no Google Play services, no ads, no tracking.
 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
@@ -57,8 +56,7 @@ Long press on a message: Copy, Select text, Share, Details, Delete.
 ## How the hard parts work
 
 **The messages are Android's.** They stay in Android's own store (`Telephony`), so changing to this app and away from it loses nothing and
-needs no import. Fossify keeps a second copy in a database of its own, and several of its bugs come from the two differing. Here
-there is none. Only what Android has no place for (pinned, muted, archived) is in a small file.
+needs no import. Some apps keep a second copy in a database of their own, and get bugs when the two differ. Here there is none. Only what Android has no place for (pinned, muted, archived) is in a small file.
 
 **The SMS app of the phone.** Only one app at a time may write messages. Without that role the app shows what is there and a notice with
 "Make this the SMS app". From Android 13 or 15 on, depending on the phone, Android may refuse this to an app installed from a file until
@@ -73,8 +71,8 @@ there is none. Only what Android has no place for (pinned, muted, archived) is i
 - If an MMS can't be loaded, the notice of it stays in the conversation with "Load again".
 
 **Receiving MMS without internet permission.** Android itself loads the message from the phone company
-(`SmsManager.downloadMultimediaMessage`) and gives the app a file. Fossify works the same way and has no internet permission either.
-The app then takes the file apart. For that, the parser from [mmslib](https://github.com/FossifyOrg/mmslib) is taken over (Apache-2.0, the
+(`SmsManager.downloadMultimediaMessage`) and gives the app a file.
+The app then takes the file apart. For that, the parser from mmslib is taken over (Apache-2.0, the
 folder `pdu_alt`, at most 9,000 lines), not the whole library with its 41,000 lines, old network code and parts that go online by themselves.
 
 Some companies send an MMS again until its arrival is confirmed. So the same message is never saved twice, and the confirmation is sent
@@ -94,7 +92,7 @@ hours from most apps, but the SMS app is excepted.
 **Block** uses Android's own list, shared with the phone app. Android then drops those messages before any app sees them.
 They can't be looked at later. A folder for them would need a list of its own.
 
-**Export** writes the JSON of Fossify, with MMS, so it can be read there too. Import reads that and the XML of "SMS Backup &
+**Export** writes a JSON file, with MMS, that some other SMS apps can read too. Import reads that and the XML of "SMS Backup &
 Restore". The same file imported twice doesn't make everything double. The file is not encrypted: "Everyone who has the file can read it."
 
 ## Technology
@@ -116,7 +114,7 @@ Restore". The same file imported twice doesn't make everything double. The file 
 - MMS with your phone company, and whether one arrives twice.
 - "Allow restricted settings", and what Samsung or Xiaomi do to notifications.
 
-## Features of Fossify Messages
+## What other SMS apps have
 
 | Feature | Here |
 |---|---|
@@ -124,7 +122,7 @@ Restore". The same file imported twice doesn't make everything double. The file 
 | Import and export | yes |
 | Receiving MMS, contact cards | yes |
 | Sending MMS, group messages to all | later, only if missed |
-| Copy a code from the notification ([PR 750](https://github.com/FossifyOrg/Messages/pull/750), still open there) | yes |
+| Copy a code from the notification | yes |
 | Blocked numbers | yes, Android's list |
 | Blocked words, spam folder, blocking unknown numbers | later |
 | Scheduled messages | later |
@@ -136,5 +134,6 @@ Restore". The same file imported twice doesn't make everything double. The file 
 
 ## Licence
 
-AGPL-3.0 like Gallery and NoteSync. Parts from Fossify stay GPL-3.0 and are named, with its text in `docs/`. The parser: Apache-2.0.
+AGPL-3.0 like Gallery and NoteSync. Parts that follow a GPL-3.0 app stay GPL-3.0. The app names it under Licences, and the text of
+that licence is in `docs/`. The parser: Apache-2.0.
 Montserrat: OFL.
