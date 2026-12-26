@@ -2,7 +2,7 @@
 
 Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. No internet permission, no Google Play services, no ads, no tracking.
 
-**State:** the code is written, but was never built or tried on a phone. Don't use it as your only SMS app yet.
+**State:** the app builds, but was never tried on a phone. Don't use it as your only SMS app yet.
 
 ## What it does
 

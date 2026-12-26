@@ -28,7 +28,7 @@ private const val ANNA = "+358401111111"
 private const val BEN = "+358402222222"
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], shadows = [FakeSms::class])
 class StoreTest {
     private lateinit var app: MessagesApp
     private val now = System.currentTimeMillis()

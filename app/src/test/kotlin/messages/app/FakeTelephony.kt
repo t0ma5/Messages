@@ -12,6 +12,7 @@ import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
 import java.io.File
 import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowLog
 
 // Stands in for Android's store of messages. A real database, so what the app asks for must be right SQL.
 class FakeTelephony : ContentProvider() {
@@ -19,6 +20,8 @@ class FakeTelephony : ContentProvider() {
         lateinit var db: SQLiteDatabase
 
         fun install() {
+            // The log of the app belongs into the report of a failed test
+            ShadowLog.stream = System.out
             db = SQLiteDatabase.create(null).apply {
                 execSQL("CREATE TABLE addresses (_id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT)")
                 execSQL("CREATE TABLE threads (_id INTEGER PRIMARY KEY AUTOINCREMENT, recipient_ids TEXT, date INTEGER DEFAULT 0, snippet TEXT, snippet_cs INTEGER DEFAULT 0, message_count INTEGER DEFAULT 0)")

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,7 +39,7 @@ private const val BEN = "+358402222222"
 // Runs the real app without a phone, and saves pictures of it in build/screenshots
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w360dp-h740dp-xhdpi")
+@Config(sdk = [36], shadows = [FakeSms::class], qualifiers = "w360dp-h740dp-xhdpi")
 class ScreensTest {
     private val now = System.currentTimeMillis()
 
@@ -69,7 +70,8 @@ class ScreensTest {
     private val app get() = rule.activity.application as MessagesApp
 
     private fun waitFor(condition: () -> Boolean) = rule.waitUntil(20_000) {
-        shadowOf(Looper.getMainLooper()).idle()
+        // The clock stands still in tests, and the app waits a moment before it reads the list again
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
         condition()
     }
 
