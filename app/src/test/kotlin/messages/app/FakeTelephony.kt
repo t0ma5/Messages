@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.Telephony.Mms
+import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
 import java.io.File
 import org.robolectric.Robolectric
@@ -20,7 +21,7 @@ class FakeTelephony : ContentProvider() {
         fun install() {
             db = SQLiteDatabase.create(null).apply {
                 execSQL("CREATE TABLE addresses (_id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT)")
-                execSQL("CREATE TABLE threads (_id INTEGER PRIMARY KEY AUTOINCREMENT, recipient_ids TEXT)")
+                execSQL("CREATE TABLE threads (_id INTEGER PRIMARY KEY AUTOINCREMENT, recipient_ids TEXT, date INTEGER DEFAULT 0, snippet TEXT, snippet_cs INTEGER DEFAULT 0, message_count INTEGER DEFAULT 0)")
                 execSQL(
                     "CREATE TABLE sms (_id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER, address TEXT, date INTEGER, date_sent INTEGER DEFAULT 0, protocol INTEGER, " +
                         "read INTEGER DEFAULT 0, status INTEGER DEFAULT -1, type INTEGER, reply_path_present INTEGER, subject TEXT, body TEXT, service_center TEXT, " +
@@ -58,7 +59,20 @@ class FakeTelephony : ContentProvider() {
                 put("type", type)
                 put("status", status)
                 put("read", if (read) 1 else 0)
-            })
+            }).also { refresh(threadOf(listOf(address))) }
+
+        // As Android has it: drafts are not counted but shown, dates are in whole seconds, and it is only written when
+        // Android thinks of it
+        fun refresh(thread: Long? = null) {
+            db.execSQL(
+                "UPDATE threads SET message_count = (SELECT COUNT(*) FROM sms WHERE thread_id = threads._id AND type != 3) + (SELECT COUNT(*) FROM pdu WHERE thread_id = threads._id), " +
+                    "date = MAX(IFNULL((SELECT MAX(date) FROM sms WHERE thread_id = threads._id), 0) / 1000, IFNULL((SELECT MAX(date) FROM pdu WHERE thread_id = threads._id), 0)) * 1000, " +
+                    "snippet = (SELECT words FROM (SELECT date / 1000 AS at, body AS words, thread_id FROM sms UNION ALL SELECT date, sub, thread_id FROM pdu) " +
+                    "WHERE thread_id = threads._id ORDER BY at DESC LIMIT 1)" + if (thread == null) "" else " WHERE _id = $thread",
+            )
+        }
+
+        private fun removeEmpty() = db.execSQL("DELETE FROM threads WHERE _id NOT IN (SELECT thread_id FROM sms) AND _id NOT IN (SELECT thread_id FROM pdu)")
 
         fun mms(people: List<String>, from: String, text: String, date: Long): Long {
             val id = db.insert("pdu", null, ContentValues().apply {
@@ -70,6 +84,7 @@ class FakeTelephony : ContentProvider() {
             })
             db.insert("addr", null, ContentValues().apply { put("msg_id", id); put("address", from); put("type", 137) })
             db.insert("part", null, ContentValues().apply { put("mid", id); put("ct", "text/plain"); put("text", text) })
+            refresh(threadOf(people))
             return id
         }
 
@@ -94,19 +109,15 @@ class FakeTelephony : ContentProvider() {
             }
             else -> when (path.firstOrNull()) {
                 "canonical-addresses" -> Target("addresses")
-                // As Android has it: drafts are not counted, dates are in whole seconds
-                "conversations" -> Target(
-                    "(SELECT t._id AS _id, t.recipient_ids AS recipient_ids, " +
-                        "(SELECT COUNT(*) FROM sms WHERE thread_id = t._id AND type != 3) + (SELECT COUNT(*) FROM pdu WHERE thread_id = t._id) AS message_count, " +
-                        "MAX(IFNULL((SELECT MAX(date) FROM sms WHERE thread_id = t._id), 0) / 1000, IFNULL((SELECT MAX(date) FROM pdu WHERE thread_id = t._id), 0)) * 1000 AS date, " +
-                        "(SELECT body FROM sms WHERE thread_id = t._id AND type != 3 ORDER BY date DESC LIMIT 1) AS snippet, 0 AS snippet_cs FROM threads t)",
-                )
+                "conversations" -> Target("threads")
                 else -> error("Unknown: $uri")
             }
         }
     }
 
     private fun both(a: String?, b: String?) = listOfNotNull(a, b).joinToString(" AND ") { "($it)" }.ifEmpty { null }
+
+    private fun changed() = context!!.contentResolver.notifyChange(MmsSms.CONTENT_URI, null)
 
     override fun onCreate() = true
 
@@ -132,19 +143,31 @@ class FakeTelephony : ContentProvider() {
             "addr" -> row.put("msg_id", uri.pathSegments[0].toLong())
         }
         val id = db.insertOrThrow(target.table, null, row)
+        if (target.table == "sms" || target.table == "pdu") refresh(row.getAsLong("thread_id"))
+        changed()
         return ContentUris.withAppendedId(if (target.table == "part") Mms.Part.CONTENT_URI else Uri.parse("content://${uri.authority}"), id)
     }
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<String>?): Int {
         val target = target(uri)
-        return db.update(target.table, values, both(target.where, selection), selectionArgs)
+        return db.update(target.table, values, both(target.where, selection), selectionArgs).also { changed() }
     }
 
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<String>?): Int {
-        // "Look again at the dates": here they are always right
-        if (uri.authority == "mms-sms") return 0
+        // "Look again at all conversations"
+        if (uri.authority == "mms-sms") {
+            removeEmpty()
+            refresh()
+            changed()
+            return 0
+        }
         val target = target(uri)
-        return db.delete(target.table, both(target.where, selection), selectionArgs)
+        val count = db.delete(target.table, both(target.where, selection), selectionArgs)
+        removeEmpty()
+        // Only with the number in the address does Android find the conversation again
+        if (target.where != null) refresh()
+        changed()
+        return count
     }
 
     private fun file(uri: Uri) = File(context!!.filesDir, "part-${uri.lastPathSegment}")

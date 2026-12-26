@@ -117,7 +117,7 @@ class SentReceiver : BroadcastReceiver() {
         val uri = intent.data ?: return
         val result = resultCode
         work(context) { app ->
-            if (app.sender.sent(uri, result, intent.getBooleanExtra(IS_LAST, true))) {
+            if (app.sender.sent(uri, result, intent.getBooleanExtra(IS_LAST, true), intent.getLongExtra(TIME, 0))) {
                 val message = uri.lastPathSegment?.toLongOrNull()?.let(app.store::sms)
                 if (message != null && app.openThread != message.thread) app.notifications.notSent(message)
             }
@@ -126,6 +126,7 @@ class SentReceiver : BroadcastReceiver() {
 
     companion object {
         const val IS_LAST = "last"
+        const val TIME = "time"
     }
 }
 
@@ -156,6 +157,22 @@ fun simpleStatus(status: Int, format: String?): Int = if (format == SmsMessage.F
     }
 }
 
+// An answer that was not written on a page of this app. If it isn't sent, only a notification can tell.
+private fun answer(app: MessagesApp, address: String, text: String, thread: Long) {
+    val handed = try {
+        app.sender.send(address, text, app.sender.simFor(thread))
+    } catch (e: RuntimeException) {
+        Log.e("Messages", "An answer could not be saved", e)
+        null
+    }
+    app.notifications.cancel(thread)
+    if (handed == null) {
+        app.notifications.unsent(thread, address, text)
+    } else if (!handed.isAccepted) {
+        handed.uri.lastPathSegment?.toLongOrNull()?.let(app.store::sms)?.let(app.notifications::notSent)
+    }
+}
+
 class NotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val thread = intent.getLongExtra(EXTRA_THREAD, -1)
@@ -169,14 +186,9 @@ class NotificationReceiver : BroadcastReceiver() {
                 val address = intent.getStringExtra(ADDRESS)
                 if (text.isNullOrBlank() || address == null) return
                 work(context) { app ->
+                    // Sent first: if marking fails, what was written is safe already
+                    answer(app, address, text, thread)
                     app.store.markRead(thread)
-                    val sent = app.sender.send(address, text, app.sender.simFor(thread))
-                    if (sent != null) {
-                        app.notifications.cancel(thread)
-                    } else {
-                        // What was written must not vanish with the notification
-                        app.notifications.unsent(thread, address, text)
-                    }
                 }
             }
             COPY -> {
@@ -221,7 +233,7 @@ class AnswerService : Service() {
         app.scope.launch(Dispatchers.IO) {
             try {
                 if (intent?.action == android.telephony.TelephonyManager.ACTION_RESPOND_VIA_MESSAGE && !text.isNullOrBlank()) {
-                    for (address in request?.to.orEmpty()) app.sender.send(address, text, app.sender.simFor(app.store.threadOf(listOf(address))))
+                    for (address in request?.to.orEmpty()) answer(app, address, text, app.store.threadOf(listOf(address)))
                 }
             } catch (e: RuntimeException) {
                 Log.e("Messages", "The answer to a call was not sent", e)

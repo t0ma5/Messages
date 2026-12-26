@@ -9,6 +9,9 @@ const val EXTRA_THREAD = "thread"
 // It only fills in the fields. Nothing is ever sent without a press on "Send".
 data class Request(val to: List<String>, val text: String)
 
+// No one writes an SMS this long, and Android can only keep so much when the app is in the background
+private const val LONGEST = 10_000
+
 private val schemes = setOf("sms", "smsto", "mms", "mmsto")
 
 fun readRequest(intent: Intent): Request? {
@@ -22,7 +25,7 @@ fun readRequest(intent: Intent): Request? {
         ?: ""
     // "smsto:+358401234567,+358501234567?body=Hello"; some apps put a semicolon in between
     val to = address.substringBefore('?').split(',', ';').map { it.trim().trimStart('/') }.filter { it.isNotEmpty() && it.length < 100 }.distinct()
-    return Request(to, text)
+    return Request(to.take(100), text.take(LONGEST))
 }
 
 // Such an address has no real query for Android, so its own functions for that don't work

@@ -127,22 +127,44 @@ class StoreTest {
     @Test
     fun `drafts are changed, not collected`() {
         val thread = FakeTelephony.threadOf(listOf(ANNA))
-        app.store.saveDraft(thread, ANNA, "One")
-        app.store.saveDraft(thread, ANNA, "Two")
+        app.store.noteDraft(thread, "One")
+        assertEquals("One", app.store.draft(thread))
+        app.store.saveDraft(thread, ANNA)
+        app.store.noteDraft(thread, "Two")
+        app.store.saveDraft(thread, ANNA)
         assertEquals("Two", app.store.draft(thread))
         assertEquals(1, FakeTelephony.count("sms"))
-        app.store.saveDraft(thread, ANNA, " ")
+        app.store.noteDraft(thread, " ")
+        app.store.saveDraft(thread, ANNA)
         assertEquals(0, FakeTelephony.count("sms"))
+        // Android has removed the empty conversation, so the next draft needs a new one
+        app.store.noteDraft(thread, "Three")
+        app.store.saveDraft(thread, ANNA)
+        assertEquals("Three", app.store.conversations().single().draft)
+    }
+
+    @Test
+    fun `the list doesn't show deleted words`() {
+        FakeTelephony.sms(ANNA, "One", now - 9000)
+        FakeTelephony.sms(ANNA, "Two", now - 6000)
+        val three = FakeTelephony.sms(ANNA, "Three", now - 3000)
+        app.store.delete(listOf(Key(false, three)))
+        assertEquals("Two", app.store.conversations().single().text)
+        FakeTelephony.sms(ANNA, "Four", now - 2000)
+        FakeTelephony.sms(ANNA, "Five", now - 1000)
+        app.store.delete(app.store.messages(1, 2, false).messages.map { it.key })
+        assertEquals("Two", app.store.conversations().single().text)
     }
 
     @Test
     fun `a message is saved before it is sent, and each part counts`() {
-        val uri = app.sender.send(ANNA, "Hello", -1)!!
+        val uri = app.sender.send(ANNA, "Hello", -1)!!.uri
         val id = uri.lastPathSegment!!.toLong()
+        val time = app.store.sms(id)!!.date
         assertEquals(State.SENDING, app.store.sms(id)!!.state)
-        app.sender.sent(uri, Activity.RESULT_OK, isLast = false)
+        app.sender.sent(uri, Activity.RESULT_OK, isLast = false, time = time)
         assertEquals(State.SENDING, app.store.sms(id)!!.state)
-        app.sender.sent(uri, Activity.RESULT_OK, isLast = true)
+        app.sender.sent(uri, Activity.RESULT_OK, isLast = true, time = time)
         assertEquals(State.SENT, app.store.sms(id)!!.state)
         app.sender.delivered(uri, Sms.STATUS_COMPLETE)
         assertEquals(State.DELIVERED, app.store.sms(id)!!.state)
@@ -150,15 +172,20 @@ class StoreTest {
 
     @Test
     fun `one failed part fails the message, whatever comes after`() {
-        val uri = app.sender.send(ANNA, "Hello", -1)!!
+        val uri = app.sender.send(ANNA, "Hello", -1)!!.uri
         val id = uri.lastPathSegment!!.toLong()
-        assertTrue(app.sender.sent(uri, 4, isLast = false))
-        assertFalse(app.sender.sent(uri, 4, isLast = false))
-        app.sender.sent(uri, Activity.RESULT_OK, isLast = true)
+        val time = app.store.sms(id)!!.date
+        assertTrue(app.sender.sent(uri, 4, isLast = false, time = time))
+        assertFalse(app.sender.sent(uri, 4, isLast = false, time = time))
+        app.sender.sent(uri, Activity.RESULT_OK, isLast = true, time = time)
         val message = app.store.sms(id)!!
         assertEquals(State.FAILED, message.state)
         assertEquals(4, message.error)
+        Thread.sleep(5)
         app.sender.again(message, -1)
+        assertEquals(State.SENDING, app.store.sms(id)!!.state)
+        // A late report about the first try
+        assertFalse(app.sender.sent(uri, 4, isLast = false, time = time))
         assertEquals(State.SENDING, app.store.sms(id)!!.state)
     }
 
@@ -169,7 +196,7 @@ class StoreTest {
         app.sender.findStale()
         assertEquals(State.FAILED, app.store.sms(id)!!.state)
         assertEquals(State.SENDING, app.store.sms(fresh)!!.state)
-        app.sender.sent(Uri.parse("content://sms/$id"), Activity.RESULT_OK, isLast = true)
+        app.sender.sent(Uri.parse("content://sms/$id"), Activity.RESULT_OK, isLast = true, time = now - 3_600_000)
         assertEquals(State.SENT, app.store.sms(id)!!.state)
     }
 
@@ -196,6 +223,9 @@ class StoreTest {
         val picture = FakeTelephony.mms(listOf(ANNA), ANNA, "With words", now - 3000)
         val part = app.contentResolver.insert(Uri.parse("content://mms/$picture/part"), android.content.ContentValues().apply { put("ct", "image/png") })!!
         app.contentResolver.openOutputStream(part)!!.use { it.write(byteArrayOf(1, 2, 3)) }
+        // A contact card is a file, although its type begins with "text"
+        val card = app.contentResolver.insert(Uri.parse("content://mms/$picture/part"), android.content.ContentValues().apply { put("ct", "text/x-vcard") })!!
+        app.contentResolver.openOutputStream(card)!!.use { it.write("BEGIN:VCARD".toByteArray()) }
         val before = app.store.conversations().associate { it.addresses to app.store.messages(it.id, 10, false).messages.map { m -> Triple(m.text, m.date, m.state) } }
 
         val file = Uri.fromFile(File(app.cacheDir, "backup.json").apply { createNewFile() })
@@ -205,7 +235,9 @@ class StoreTest {
         for (table in listOf("sms", "pdu", "part", "addr")) FakeTelephony.db.delete(table, null, null)
         assertEquals(Outcome(true, 3), run { app.backup.load(file) })
         assertEquals(before, app.store.conversations().associate { it.addresses to app.store.messages(it.id, 10, false).messages.map { m -> Triple(m.text, m.date, m.state) } })
-        val image = app.store.messages(FakeTelephony.threadOf(listOf(ANNA)), 10, false).messages.first { it.key.isMms }.attachments.single()
+        val files = app.store.messages(FakeTelephony.threadOf(listOf(ANNA)), 10, false).messages.first { it.key.isMms }.attachments
+        assertEquals("BEGIN:VCARD", app.contentResolver.openInputStream(files.single { it.type == "text/x-vcard" }.uri)!!.use { it.readBytes() }.decodeToString())
+        val image = files.single { it.isPicture }
         assertEquals(listOf<Byte>(1, 2, 3), app.contentResolver.openInputStream(image.uri)!!.use { it.readBytes() }.toList())
     }
 

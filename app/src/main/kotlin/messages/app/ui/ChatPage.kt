@@ -38,6 +38,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,7 +94,7 @@ private const val STEP = 200
 private const val TOGETHER = 5 * 60 * 1000L
 
 @Composable
-fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.Chat, open: (Place) -> Unit, back: () -> Unit) {
+fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.Chat, open: (Place) -> Unit, replace: (Place) -> Unit, back: () -> Unit) {
     val thread = place.thread
     val scope = rememberCoroutineScope()
     var people by remember { mutableStateOf<List<String>?>(null) }
@@ -102,6 +103,8 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
     // The message a search has found, until it is on the screen
     var target by rememberSaveable { mutableStateOf(place.date) }
     val list = rememberLazyListState()
+    // Deleted from its own menu: what is in the field must not become a draft that brings it back
+    val closing = remember { Closing() }
 
     LaunchedEffect(thread) {
         val date = place.date
@@ -155,7 +158,10 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().besideCutout().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
-        ChatTitle(app, access, messages, thread, people.orEmpty(), open, back)
+        ChatTitle(app, access, messages, thread, people.orEmpty(), open) {
+            closing.isDeleted = it
+            back()
+        }
         if (shown == null) {
             Box(Modifier.weight(1f))
         } else {
@@ -171,13 +177,19 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
             all.size > 1 -> GroupNote(app, all) { address ->
                 scope.launch { io { app.store.threadOf(listOf(address)) }?.let { open(Place.Chat(it)) } }
             }
-            all.size == 1 && canAnswer(all[0]) -> Writing(app, access, messages, thread, all[0], place.text)
+            all.size == 1 && canAnswer(all[0]) -> Writing(app, access, messages, thread, all[0], place.text, closing) { now, text ->
+                replace(Place.Chat(now, text))
+            }
             else -> Text(
                 stringResource(R.string.cant_answer), Modifier.page().align(Alignment.CenterHorizontally).padding(horizontal = SidePadding, vertical = 18.dp),
                 MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             )
         }
     }
+}
+
+private class Closing {
+    var isDeleted = false
 }
 
 // null if Android refused
@@ -191,7 +203,7 @@ suspend fun <T> io(work: () -> T): T? = withContext(Dispatchers.IO) {
 }
 
 @Composable
-private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thread: Long, people: List<String>, open: (Place) -> Unit, back: () -> Unit) {
+private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thread: Long, people: List<String>, open: (Place) -> Unit, back: (isDeleted: Boolean) -> Unit) {
     val settings = app.settings
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
@@ -224,7 +236,7 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
     }
 
     TopRow {
-        IconAction(R.drawable.ic_back, stringResource(R.string.back), back, Modifier.padding(start = 6.dp))
+        IconAction(R.drawable.ic_back, stringResource(R.string.back), { back(false) }, Modifier.padding(start = 6.dp))
         Column(Modifier.weight(1f).padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
             // A name, so no capitals
             Text(name, Modifier.semantics { heading() }, colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -249,7 +261,7 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
                         settings.archive(listOf(thread), !on)
                         if (!on) {
                             messages.show(archived, { settings.archive(listOf(thread), false) })
-                            back()
+                            back(false)
                         }
                     }
                 },
@@ -263,7 +275,7 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
                 Choice(R.string.delete, divider = true) {
                     if (access.needSmsApp()) {
                         messages.showRemoval(app, app.library.removeConversations(listOf(thread)), deleted)
-                        back()
+                        back(true)
                     }
                 },
             )
@@ -363,12 +375,13 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
         }
     }
     if (showsDetails) {
-        val sim = remember(message.key) { app.sender.sims().firstOrNull { it.id == message.sim } }
+        var sim by remember { mutableStateOf<Sim?>(null) }
+        LaunchedEffect(message.key) { sim = io { app.sender.sims().firstOrNull { it.id == message.sim } } }
         val lines = listOfNotNull(
             if (message.address.isEmpty()) null else stringResource(if (message.isMine) R.string.to else R.string.from) to readable(message.address),
             if (message.sent > 0) stringResource(R.string.sent) to fullTime(message.sent) else null,
             if (!message.isMine) stringResource(R.string.received) to fullTime(message.date) else if (message.sent <= 0) stringResource(R.string.message) to fullTime(message.date) else null,
-            if (sim != null) stringResource(R.string.sim, sim.slot) to sim.name else null,
+            sim?.let { stringResource(R.string.sim, it.slot) to it.name },
             if (message.error != 0) stringResource(R.string.error_number) to "${message.error}" else null,
         )
         ActionBox(stringResource(R.string.details), null, { showsDetails = false }, listOf(Action(stringResource(R.string.close)) { showsDetails = false })) {
@@ -449,22 +462,26 @@ private fun GroupNote(app: MessagesApp, people: List<String>, onChoose: (String)
 }
 
 @Composable
-private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread: Long, address: String, given: String) {
+private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread: Long, address: String, given: String, closing: Closing, onMoved: (Long, String) -> Unit) {
     val scope = rememberCoroutineScope()
     var text by rememberSaveable { mutableStateOf(given) }
     // Until the draft was read, an empty field doesn't mean that there is none
-    var isReady by rememberSaveable { mutableStateOf(false) }
+    var isReady by remember { mutableStateOf(false) }
+    var isGivenUsed by rememberSaveable { mutableStateOf(false) }
     var sims by remember { mutableStateOf(emptyList<Sim>()) }
     var sim by rememberSaveable { mutableIntStateOf(-1) }
     val sendFailed = stringResource(R.string.send_failed)
 
     LaunchedEffect(thread) {
-        if (!isReady) {
-            val draft = io { app.store.draft(thread) }.orEmpty()
+        val before = text
+        val draft = io { app.store.draft(thread) }
+        // The draft is what was written last, also on another page of this conversation. Not if someone types already.
+        if (draft != null && text == before && (access.isSmsApp || text.isEmpty())) {
             // What another app wants to be written comes after what was written already
-            if (text == given && draft != given) text = listOf(draft, given).filter { it.isNotEmpty() }.joinToString("\n")
-            isReady = true
+            text = if (isGivenUsed || given == draft) draft else listOf(draft, given).filter { it.isNotEmpty() }.joinToString("\n")
         }
+        isGivenUsed = true
+        isReady = true
         sims = io { app.sender.sims() }.orEmpty()
         if (sim == -1) sim = io { app.sender.simFor(thread) } ?: -1
     }
@@ -472,10 +489,23 @@ private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread
     val canSave by rememberUpdatedState(isReady && access.isSmsApp)
     LifecycleResumeEffect(thread) {
         onPauseOrDispose {
-            // Goes on although this page is closed
-            val draft = current
-            if (canSave) app.scope.launch { io { app.store.saveDraft(thread, address, draft) } }
+            if (canSave && !closing.isDeleted) {
+                app.store.noteDraft(thread, current)
+                // Goes on although this page is closed
+                app.scope.launch { io { app.store.saveDraft(thread, address) } }
+            }
         }
+    }
+    val moved by rememberUpdatedState(onMoved)
+    var isShown by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { isShown = false } }
+    LifecycleResumeEffect(address) {
+        // Android removes a conversation without messages and makes a new one for the next message
+        val look = scope.launch {
+            val now = io { app.store.newThread(thread, address) }
+            if (now != null) moved(now, text)
+        }
+        onPauseOrDispose { look.cancel() }
     }
 
     WritingRow(text, { text = it }, sims, sim, { sim = it }) {
@@ -483,14 +513,18 @@ private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread
             val message = text
             // At once, so that a second press doesn't send it twice
             text = ""
+            app.store.noteDraft(thread, "")
             app.scope.launch {
-                if (io { app.sender.send(address, message, sim) } == null) {
-                    // Nothing was saved, so it goes back into the field
+                val handed = io { app.sender.send(address, message, sim) }
+                if (handed == null) {
+                    // Nothing was saved, so it goes back into the field, and into the draft if this page is closed by now
                     text = if (text.isEmpty()) message else "$message\n$text"
+                    app.store.noteDraft(thread, text)
                     messages.show(sendFailed)
                 }
-                // Also when this page is closed by now
-                io { app.store.saveDraft(thread, address, text) }
+                val now = io { handed?.uri?.lastPathSegment?.toLongOrNull()?.let(app.store::sms)?.thread }
+                io { app.store.saveDraft(thread, address) }
+                if (now != null && now != thread && isShown) moved(now, text)
             }
         }
     }

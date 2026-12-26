@@ -6,8 +6,8 @@ default. No internet permission, no Google Play services, no ads, no tracking.
 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
-**26 December 2026:** steps 1, 2, 3, 5 and 6 are written, with tests. Step 4 is put off (owner). Nothing was compiled, run or tried on a
-phone yet, so no step is done. There are no pictures in the README and no APK.
+**26 December 2026:** steps 1, 2, 3, 5 and 6 are written, with tests. Step 4 is put off (owner). Read through by a second
+model and corrected on 27 December. Nothing was compiled, run or tried on a phone yet, so no step is done. There are no pictures in the README and no APK.
 
 ## Decided by the owner, 26 December 2026
 

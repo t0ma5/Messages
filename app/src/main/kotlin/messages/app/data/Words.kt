@@ -37,7 +37,10 @@ class Link(val range: IntRange, val address: String)
 // With http, with www, or a name with something after a slash. "ok.so" is not a link.
 private val links = Regex("""(?i)(?<![\w@.])(?:https?://|www\.|(?:[a-z\d\-]+\.)+[a-z]{2,}/)[^\s<>"]*""")
 
-fun findLinks(text: String): List<Link> = links.findAll(text).mapNotNull { found ->
+// Only near the beginning: a long text made for it could keep the search busy for seconds
+private const val SEARCHED = 3_000
+
+fun findLinks(text: String): List<Link> = links.findAll(text.take(SEARCHED)).mapNotNull { found ->
     // The end of a sentence is not part of it
     var shown = found.value.trimEnd('.', ',', ';', ':', '!', '?', '\'', '…')
     if (shown.endsWith(")") && '(' !in shown) shown = shown.dropLast(1)

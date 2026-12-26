@@ -80,7 +80,12 @@ fun AppScreens(app: MessagesApp, start: Start?) {
     val saved = rememberSaveableStateHolder()
     var places by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(listOf<Place>(Place.Home)) }
 
-    fun keyOf(index: Int) = "$index ${places[index]}"
+    // Without the text: it can be long
+    fun keyOf(index: Int) = "$index " + when (val place = places[index]) {
+        is Place.Chat -> "chat ${place.thread} ${place.date}"
+        is Place.New -> "new"
+        else -> "$place"
+    }
 
     // What was typed or chosen on a page that is closed must not turn up on the next one
     fun change(next: List<Place>) {
@@ -128,7 +133,7 @@ fun AppScreens(app: MessagesApp, start: Start?) {
         saved.SaveableStateProvider(keyOf(places.lastIndex)) {
             when (place) {
                 Place.Home, Place.Archive -> ConversationPage(app, access, messages, place == Place.Archive, ::open, ::back)
-                is Place.Chat -> ChatPage(app, access, messages, place, ::open, ::back)
+                is Place.Chat -> ChatPage(app, access, messages, place, ::open, { change(places.dropLast(1) + it) }, ::back)
                 is Place.New -> NewPage(app, access, messages, place, { change(places.dropLast(1) + it) }, ::back)
                 is Place.Find -> FindPage(app, place.thread, ::open, ::back)
                 Place.Settings -> SettingsPage(app, access, messages, { open(Place.Licences) }, ::back)

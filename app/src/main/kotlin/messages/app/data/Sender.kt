@@ -21,6 +21,9 @@ import messages.app.SentReceiver
 
 class Sim(val id: Int, val slot: Int, val name: String)
 
+// isAccepted: false if Android refused at once. The message is saved as "Not sent" then.
+class Handed(val uri: Uri, val isAccepted: Boolean)
+
 // The same as "generic failure" of SmsManager: Android didn't even take the message
 private const val ERROR_NOT_ACCEPTED = 1
 
@@ -57,11 +60,12 @@ class Sender(private val context: Context, private val store: Store, private val
     }
 
     // null: Android didn't let the message be saved, so it was not sent either
-    fun send(address: String, text: String, sim: Int): Uri? {
+    fun send(address: String, text: String, sim: Int): Handed? {
+        val now = System.currentTimeMillis()
         val values = contentValuesOf(
             Sms.ADDRESS to address,
             Sms.BODY to text,
-            Sms.DATE to System.currentTimeMillis(),
+            Sms.DATE to now,
             Sms.READ to 1,
             Sms.SEEN to 1,
             Sms.TYPE to Sms.MESSAGE_TYPE_OUTBOX,
@@ -69,21 +73,22 @@ class Sender(private val context: Context, private val store: Store, private val
             Sms.SUBSCRIPTION_ID to sim,
         )
         val uri = store.insert(Sms.CONTENT_URI, values)?.lastPathSegment?.toLongOrNull()?.let { ContentUris.withAppendedId(Sms.CONTENT_URI, it) } ?: return null
-        handOver(uri, address, text, sim)
-        return uri
+        return Handed(uri, handOver(uri, address, text, sim, now))
     }
 
     // Only a message that failed, and only once, however often it is pressed
     fun again(message: Message, sim: Int) {
         val uri = ContentUris.withAppendedId(Sms.CONTENT_URI, message.key.id)
-        val values = contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_OUTBOX, Sms.ERROR_CODE to 0, Sms.DATE to System.currentTimeMillis(), Sms.SUBSCRIPTION_ID to sim)
+        val now = System.currentTimeMillis()
+        val values = contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_OUTBOX, Sms.ERROR_CODE to 0, Sms.DATE to now, Sms.SUBSCRIPTION_ID to sim)
         if (resolver.update(uri, values, "${Sms.TYPE} = ${Sms.MESSAGE_TYPE_FAILED}", null) == 1) {
-            handOver(uri, message.address, message.text, sim)
+            handOver(uri, message.address, message.text, sim, now)
         }
     }
 
-    private fun handOver(uri: Uri, address: String, text: String, sim: Int) {
-        try {
+    // time: tells one try from the next. A late report about the first must not count for the second.
+    private fun handOver(uri: Uri, address: String, text: String, sim: Int, time: Long): Boolean {
+        return try {
             val manager = manager(sim)
             val parts = manager.divideMessage(text)
             val reports = settings.deliveryReports
@@ -94,7 +99,7 @@ class Sender(private val context: Context, private val store: Store, private val
                 val isLast = part == parts.lastIndex
                 sent += PendingIntent.getBroadcast(
                     context, part,
-                    Intent(context, SentReceiver::class.java).setData(uri).putExtra(SentReceiver.IS_LAST, isLast),
+                    Intent(context, SentReceiver::class.java).setData(uri).setIdentifier("$time").putExtra(SentReceiver.IS_LAST, isLast).putExtra(SentReceiver.TIME, time),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 // Android writes the report into this one, so it must be possible to change it. It can only go to this app.
@@ -105,10 +110,12 @@ class Sender(private val context: Context, private val store: Store, private val
                 )
             }
             manager.sendMultipartTextMessage(PhoneNumberUtils.stripSeparators(address), null, parts, sent, delivered)
+            true
         } catch (e: RuntimeException) {
             // No SIM, no access, a number that isn't one
             Log.e("Messages", "Android didn't take the message", e)
-            failed(uri, ERROR_NOT_ACCEPTED)
+            failed(uri, ERROR_NOT_ACCEPTED, time)
+            false
         }
     }
 
@@ -122,18 +129,20 @@ class Sender(private val context: Context, private val store: Store, private val
 
     // The parts of a long message are told one by one. If one failed, the message failed, whatever comes after.
     // Returns true if it has failed just now.
-    fun sent(uri: Uri, result: Int, isLast: Boolean): Boolean {
-        if (result != Activity.RESULT_OK) return failed(uri, result)
+    fun sent(uri: Uri, result: Int, isLast: Boolean, time: Long): Boolean {
+        if (result != Activity.RESULT_OK) return failed(uri, result, time)
         if (isLast) {
             // Also one that seemed to take too long: that has no reason
-            val waiting = "${Sms.TYPE} IN (${Sms.MESSAGE_TYPE_OUTBOX}, ${Sms.MESSAGE_TYPE_FAILED}) AND (${Sms.ERROR_CODE} IS NULL OR ${Sms.ERROR_CODE} = 0)"
+            val waiting = "${Sms.TYPE} IN (${Sms.MESSAGE_TYPE_OUTBOX}, ${Sms.MESSAGE_TYPE_FAILED}) AND ${isOpen(time)}"
             resolver.update(uri, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_SENT, Sms.DATE_SENT to System.currentTimeMillis()), waiting, null)
         }
         return false
     }
 
-    private fun failed(uri: Uri, reason: Int): Boolean =
-        resolver.update(uri, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_FAILED, Sms.ERROR_CODE to reason), "${Sms.ERROR_CODE} IS NULL OR ${Sms.ERROR_CODE} = 0", null) > 0
+    private fun isOpen(time: Long) = "${Sms.DATE} = $time AND (${Sms.ERROR_CODE} IS NULL OR ${Sms.ERROR_CODE} = 0)"
+
+    private fun failed(uri: Uri, reason: Int, time: Long): Boolean =
+        resolver.update(uri, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_FAILED, Sms.ERROR_CODE to reason), isOpen(time), null) > 0
 
     fun delivered(uri: Uri, status: Int) {
         resolver.update(uri, contentValuesOf(Sms.STATUS to status), null, null)

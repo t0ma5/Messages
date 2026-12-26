@@ -15,6 +15,7 @@ import android.provider.Telephony.TextBasedSmsColumns
 import android.provider.Telephony.Threads
 import androidx.core.content.contentValuesOf
 import androidx.core.net.toUri
+import java.util.concurrent.ConcurrentHashMap
 
 // SMS and MMS are counted separately, so the number alone is not enough
 data class Key(val isMms: Boolean, val id: Long)
@@ -145,6 +146,10 @@ class Store(private val context: Context) {
 
     fun threadOf(addresses: Collection<String>): Long = Threads.getOrCreateThreadId(context, addresses.toSet())
 
+    // The conversation that takes the place of one Android has removed; null if it is still there.
+    // Not just threadOf: there can be two for numbers that look alike, and it may answer with the other one.
+    fun newThread(thread: Long, address: String): Long? = if (addressesOf(thread).isEmpty()) threadOf(listOf(address)) else null
+
     // The newest messages of a conversation, newest first
     fun messages(thread: Long, limit: Int, isGroup: Boolean): Page {
         val args = arrayOf("$thread")
@@ -234,8 +239,8 @@ class Store(private val context: Context) {
                 val type = it.text(2).lowercase()
                 when {
                     type == "application/smil" -> {}
-                    type == "text/plain" -> texts.getOrPut(message) { ArrayList() } += it.text(3).take(MAX_TEXT)
-                    else -> files.getOrPut(message) { ArrayList() } += Attachment(it.getLong(0), type)
+                    type == "text/plain" -> texts.getOrPut(message) { ArrayList() }.add(it.text(3).take(MAX_TEXT))
+                    else -> files.getOrPut(message) { ArrayList() }.add(Attachment(it.getLong(0), type))
                 }
             }
         }
@@ -273,21 +278,46 @@ class Store(private val context: Context) {
     }
 
     fun delete(keys: Collection<Key>) {
+        // With the number in the address Android brings the conversation up to date by itself. With a list of numbers it
+        // looks for the conversations of rows that are gone by then, and the list would go on showing deleted words.
+        val single = keys.singleOrNull()
+        if (single != null && !single.isMms) {
+            resolver.delete(ContentUris.withAppendedId(Sms.CONTENT_URI, single.id), null, null)
+            return
+        }
         for ((isMms, some) in keys.groupBy({ it.isMms }, { it.id })) {
             for (ids in some.chunked(CHUNK)) {
                 resolver.delete(if (isMms) Mms.CONTENT_URI else Sms.CONTENT_URI, "${BaseColumns._ID} IN (${ids.joinToString()})", null)
             }
         }
+        if (keys.isNotEmpty()) repairDates()
     }
 
     fun isEmpty(thread: Long): Boolean =
         resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), "${Sms.THREAD_ID} = ?", arrayOf("$thread"), "${Sms._ID} LIMIT 1") { }.isEmpty() &&
             resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "${Mms.THREAD_ID} = ?", arrayOf("$thread"), "${Mms._ID} LIMIT 1") { }.isEmpty()
 
-    fun draft(thread: Long): String = draftRows(thread).firstOrNull()?.second.orEmpty()
+    // What was written last, until it is in Android's store. A page that opens meanwhile must not read the old one.
+    private val written = ConcurrentHashMap<Long, String>()
 
+    // On any thread
+    fun noteDraft(thread: Long, text: String) {
+        written[thread] = text
+    }
+
+    fun draft(thread: Long): String = written[thread] ?: draftRows(thread).firstOrNull()?.second.orEmpty()
+
+    // Saves what was noted last, whichever call comes first
     @Synchronized
-    fun saveDraft(thread: Long, address: String, text: String) {
+    fun saveDraft(thread: Long, address: String) {
+        val text = written[thread] ?: return
+        saveDraft(thread, address, text)
+        written.remove(thread, text)
+    }
+
+    private fun saveDraft(page: Long, address: String, text: String) {
+        // Android removes conversations without messages, so the one of the page may be gone by now
+        val thread = if (text.isBlank()) page else newThread(page, address) ?: page
         val old = draftRows(thread)
         if (text.isBlank()) {
             if (old.isNotEmpty()) delete(old.map { Key(false, it.first) })
@@ -311,11 +341,11 @@ class Store(private val context: Context) {
             it.getLong(0) to it.text(1)
         }
 
-    // The number of the new row, or null if Android didn't take it
-    fun insert(uri: Uri, values: ContentValues): Uri? = resolver.insert(uri, values)
+    // null if Android didn't take it. Apps that are not the SMS app get the number 0 instead of an error.
+    fun insert(uri: Uri, values: ContentValues): Uri? = resolver.insert(uri, values)?.takeIf { it.lastPathSegment != "0" }
 
-    // Android writes "now" as the date of a conversation when an old message is put in. This makes it look again,
-    // although nothing is deleted.
+    // Android writes "now" as the date of a conversation when an old message is put in, and keeps the last words after
+    // some ways of deleting. This makes it look again, although nothing is deleted.
     fun repairDates() {
         resolver.delete(Threads.CONTENT_URI, "1 = 0", null)
     }
@@ -344,7 +374,7 @@ class Store(private val context: Context) {
             values.put(Mms.SUBJECT, String(notice.subject.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1))
             values.put(Mms.SUBJECT_CHARSET, MMS_UTF8)
         }
-        val uri = resolver.insert(Mms.Inbox.CONTENT_URI, values) ?: return null
+        val uri = insert(Mms.Inbox.CONTENT_URI, values) ?: return null
         resolver.insert(
             Mms.Addr.getAddrUriForMessage(uri.lastPathSegment!!),
             contentValuesOf(Mms.Addr.ADDRESS to sender, Mms.Addr.TYPE to MMS_FROM, Mms.Addr.CHARSET to MMS_UTF8),

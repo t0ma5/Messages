@@ -128,8 +128,8 @@ private val partColumns = arrayOf(
 // Only what was really sent or received: a notice about a waiting message is worth nothing on another phone
 private const val WHOLE_MMS = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_RECEIVED)"
 
-// "text/..." and the description of the page are kept as text, everything else as a file
-private fun isText(type: String) = type.startsWith("text/", ignoreCase = true) || type.equals("application/smil", ignoreCase = true)
+// Android keeps these as text, everything else as a file. A contact card ("text/x-vcard") is a file too.
+private fun isText(type: String) = type.lowercase() in setOf("text/plain", "text/html", "application/smil")
 
 private class Exporter(context: Context, private val onCount: (Int, Float) -> Unit) {
     private val resolver = context.contentResolver
@@ -213,8 +213,9 @@ private class Exporter(context: Context, private val onCount: (Int, Float) -> Un
         var failed = 0
         resolver.rows(Mms.Part.CONTENT_URI, partColumns, "${Mms.Part.MSG_ID} = ?", arrayOf("$message"), "${Mms.Part._ID} ASC") {
             val type = it.text(5).ifEmpty { "application/octet-stream" }
-            val data = if (isText(type)) null else file(it.getLong(0))
-            if (data == null && !isText(type)) failed++
+            val isFile = !isText(type) && it.isNull(11)
+            val data = if (isFile) file(it.getLong(0)) else null
+            if (isFile && data == null) failed++
             json.beginObject()
             json.name("contentDisposition").value(it.getString(1))
             json.name("charset").value(it.getString(2))
@@ -334,7 +335,7 @@ private class Importer(context: Context, private val store: Store, private val s
         json.beginArray()
         while (json.hasNext()) {
             coroutineContext.ensureActive()
-            val item = json.item()
+            val item = json.readItem()
             guard { if (item["backupType"] == "mms") mms(item) else sms(item) }
         }
         json.endArray()
@@ -469,11 +470,11 @@ private class Importer(context: Context, private val store: Store, private val s
             put(Mms.Part.FILENAME, part.text("filename"))
             put(Mms.Part.NAME, part.text("name"))
             put(Mms.Part.SEQ, part.number("sequenceOrder") ?: 0L)
-            if (isText(type)) put(Mms.Part.TEXT, part.text("text"))
+            put(Mms.Part.TEXT, part.text("text"))
         }
         val uri = checkNotNull(store.insert(Uri.parse("content://mms/$message/part"), values)) { "Not taken" }
         val data = part.text("data")
-        if (!isText(type) && data != null) {
+        if (data != null) {
             checkNotNull(resolver.openOutputStream(uri)) { "Not taken" }.use { it.write(Base64.decode(data, Base64.DEFAULT)) }
         }
     }
@@ -510,7 +511,7 @@ private class Importer(context: Context, private val store: Store, private val s
     }
 }
 
-private fun JsonReader.item(): Map<String, Any?> {
+private fun JsonReader.readItem(): Map<String, Any?> {
     val item = HashMap<String, Any?>()
     beginObject()
     while (hasNext()) {
@@ -521,7 +522,7 @@ private fun JsonReader.item(): Map<String, Any?> {
             JsonToken.BEGIN_ARRAY -> {
                 val items = ArrayList<Map<String, Any?>>()
                 beginArray()
-                while (hasNext()) if (peek() == JsonToken.BEGIN_OBJECT) items += item() else skipValue()
+                while (hasNext()) if (peek() == JsonToken.BEGIN_OBJECT) items.add(readItem()) else skipValue()
                 endArray()
                 item[name] = items
             }
