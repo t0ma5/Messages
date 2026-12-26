@@ -6,7 +6,7 @@ English only, dark by default. No internet permission, no Google Play services, 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
 **26 December 2026:** steps 1, 2, 3, 5 and 6 are written, with tests. Step 4 is put off (owner). Read through by a second
-model and corrected on 27 December. It builds on GitHub since 26 December and makes a signed APK. All 31 tests pass there. Nothing was tried on a phone yet, so no step is done. There are no pictures in the README.
+model and corrected on 27 December. It builds on GitHub since 26 December and makes a signed APK. All 31 tests pass there. Nothing was tried on a phone yet, so no step is done. 0.1.4 is out as a test version.
 
 ## Decided by the owner, 26 December 2026
 

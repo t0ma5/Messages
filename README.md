@@ -2,7 +2,11 @@
 
 Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. No internet permission, no Google Play services, no ads, no tracking.
 
-**State:** the app builds, but was never tried on a phone. Don't use it as your only SMS app yet.
+**[Download the test version](https://github.com/t0ma5/Messages/releases)**, about 3 MB. Open the APK on the phone to install it. Sending and receiving have not been tried on a real phone yet, so don't use it as your only SMS app.
+
+![Three phones: the list of conversations, a conversation about a trip to a lake, and a search in the light theme](docs/pictures/phone.png)
+
+<sub>The pages are from the real app. The people and messages are made up.</sub>
 
 ## What it does
 
