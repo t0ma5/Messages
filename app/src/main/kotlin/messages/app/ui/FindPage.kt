@@ -1,0 +1,124 @@
+// Search in all conversations, or in one
+package messages.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import java.time.LocalDate
+import kotlinx.coroutines.delay
+import messages.app.MessagesApp
+import messages.app.R
+import messages.app.data.Found
+
+@Composable
+fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () -> Unit) {
+    var words by rememberSaveable { mutableStateOf("") }
+    // null: nothing was looked for yet
+    var found by remember { mutableStateOf<List<Found>?>(null) }
+    val asked = words.trim()
+    LaunchedEffect(asked) {
+        if (asked.isEmpty()) {
+            found = null
+            return@LaunchedEffect
+        }
+        // Not for each letter of someone who types fast
+        delay(150)
+        val read = io { app.store.find(asked, thread) }.orEmpty()
+        app.contacts.load(read.flatMap { it.addresses })
+        found = read
+    }
+    // Names and numbers of conversations, only when all of them are searched
+    val conversations = if (asked.isEmpty() || thread != null) emptyList() else {
+        val number = asked.filter { it.isDigit() }
+        app.library.all.orEmpty().filter { conversation ->
+            conversation.addresses.any { address ->
+                app.contacts.name(address).contains(asked, ignoreCase = true) || (number.length >= 3 && address.filter { it.isDigit() }.contains(number))
+            }
+        }
+    }
+    val today = LocalDate.now()
+    val mark = SpanStyle(background = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f))
+    Column(Modifier.fillMaxSize().statusBarsPadding().besideCutout()) {
+        SearchRow(words, { words = it }, stringResource(R.string.search), stringResource(R.string.close_search), back)
+        val messages = found?.filterNot { app.library.isHidden(it.message) }
+        if (asked.isNotEmpty() && messages?.isEmpty() == true && conversations.isEmpty()) {
+            Empty(stringResource(R.string.nothing_found))
+        } else if (asked.isNotEmpty()) {
+            LazyColumn(Modifier.page(), contentPadding = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues()) {
+                items(conversations, { "name ${it.id}" }) { conversation ->
+                    ListRow(app.contacts.name(conversation.addresses), { open(Place.Chat(conversation.id)) })
+                }
+                items(messages.orEmpty(), { "${it.message.key.isMms} ${it.message.key.id}" }) { one ->
+                    val message = one.message
+                    Column(Modifier.fillMaxWidth()) {
+                        HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            Modifier.clickable { open(Place.Chat(message.thread, date = message.date)) }.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp),
+                            Arrangement.spacedBy(14.dp),
+                        ) {
+                            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                                Text(app.contacts.name(one.addresses), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    remember(message.text, asked, mark) { marked(message.text, asked, mark) },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Caps(
+                                shortTime(message.date, today, stringResource(R.string.yesterday)), Modifier.padding(top = 4.dp),
+                                MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The part of the text around the first place, with all places marked
+private fun marked(text: String, words: String, look: SpanStyle): AnnotatedString {
+    val line = text.replace('\n', ' ')
+    val first = line.indexOf(words, ignoreCase = true)
+    val shown = if (first > 40) "…" + line.substring(first - 30) else line
+    return buildAnnotatedString {
+        var at = 0
+        while (true) {
+            val next = shown.indexOf(words, at, ignoreCase = true)
+            if (next < 0) break
+            append(shown.substring(at, next))
+            withStyle(look) { append(shown.substring(next, next + words.length)) }
+            at = next + words.length
+        }
+        append(shown.substring(at))
+    }
+}

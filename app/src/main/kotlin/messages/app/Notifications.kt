@@ -1,0 +1,136 @@
+package messages.app
+
+import android.Manifest.permission.POST_NOTIFICATIONS
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
+import messages.app.data.Message
+import messages.app.data.canAnswer
+import messages.app.data.findCode
+import messages.app.data.readable
+
+private const val MESSAGES = "messages"
+private const val PROBLEMS = "problems"
+
+// One for each conversation, with all its unread messages. The number of the conversation is its tag.
+class Notifications(private val app: MessagesApp) {
+    private val manager = NotificationManagerCompat.from(app)
+
+    init {
+        app.getSystemService(NotificationManager::class.java).createNotificationChannels(
+            listOf(
+                NotificationChannel(MESSAGES, app.getString(R.string.new_messages), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(PROBLEMS, app.getString(R.string.not_sent_messages), NotificationManager.IMPORTANCE_HIGH),
+            ),
+        )
+    }
+
+    private val canShow get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || app.checkSelfPermission(POST_NOTIFICATIONS) == PERMISSION_GRANTED
+
+    // Waits for the store: not on the main thread
+    fun arrived(thread: Long) {
+        val people = app.store.addressesOf(thread)
+        val isGroup = people.size > 1
+        val unread = app.store.unreadMessages(thread, isGroup)
+        val newest = unread.lastOrNull() ?: return
+        val names = people.associateWith { app.contacts.nameNow(it) ?: readable(it) }
+        val title = names.values.joinToString()
+
+        val style = NotificationCompat.MessagingStyle(Person.Builder().setName(app.getString(R.string.you)).build())
+        if (isGroup) style.setConversationTitle(title).setGroupConversation(true)
+        for (message in unread) {
+            val name = names[message.address] ?: if (message.address.isEmpty()) title else app.contacts.nameNow(message.address) ?: readable(message.address)
+            style.addMessage(shown(message), message.date, Person.Builder().setName(name.ifEmpty { app.getString(R.string.unknown) }).build())
+        }
+
+        val builder = builder(MESSAGES, thread).setStyle(style).setCategory(NotificationCompat.CATEGORY_MESSAGE).setWhen(newest.date)
+            // On the lock screen, if Android is set to hide what is in it
+            .setPublicVersion(builder(MESSAGES, thread).setContentTitle(app.getString(R.string.new_message_arrived)).build())
+        findCode(newest.text)?.let { code ->
+            builder.addAction(action(R.string.copy_code, intent(NotificationReceiver.COPY, thread).putExtra(NotificationReceiver.TEXT, code), thread))
+        }
+        val address = people.singleOrNull()
+        if (address != null && canAnswer(address)) builder.addAction(reply(thread, address))
+        builder.addAction(action(R.string.mark_read, intent(NotificationReceiver.READ, thread), thread, NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ))
+        show(thread.toString(), builder.build())
+    }
+
+    private fun shown(message: Message) = when {
+        message.isWaiting -> listOf(app.getString(R.string.picture_waiting), message.text).filter { it.isNotEmpty() }.joinToString(": ")
+        message.text.isEmpty() -> app.getString(R.string.picture_message)
+        else -> message.text
+    }
+
+    fun notSent(message: Message) {
+        val name = app.contacts.nameNow(message.address) ?: readable(message.address)
+        problem("problem ${message.thread}", message.thread, app.getString(R.string.not_sent_to, name), message.text)
+    }
+
+    // An answer that Android didn't take
+    fun unsent(thread: Long, address: String, text: String) {
+        cancel(thread)
+        problem("problem $thread", thread, app.getString(R.string.not_sent_to, app.contacts.nameNow(address) ?: readable(address)), text)
+    }
+
+    // A message that arrived but couldn't be saved. Each one stays for itself.
+    fun unsaved(address: String, text: String) =
+        problem("unsaved ${System.nanoTime()}", null, app.getString(R.string.not_saved_from, app.contacts.nameNow(address) ?: readable(address)), text)
+
+    private fun problem(tag: String, thread: Long?, title: String, text: String) =
+        show(tag, builder(PROBLEMS, thread).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).build())
+
+    fun cancel(thread: Long) = manager.cancel(thread.toString(), 0)
+
+    // The conversation was opened
+    fun opened(thread: Long) {
+        cancel(thread)
+        manager.cancel("problem $thread", 0)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun show(tag: String, notification: Notification) {
+        if (canShow) manager.notify(tag, 0, notification)
+    }
+
+    private fun builder(channel: String, thread: Long?): NotificationCompat.Builder {
+        val open = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (thread != null) open.setData(address(thread)).putExtra(EXTRA_THREAD, thread)
+        return NotificationCompat.Builder(app, channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+    }
+
+    // Without it Android would think that the buttons of two conversations are the same
+    private fun address(thread: Long) = Uri.fromParts("conversation", "$thread", null)
+
+    private fun intent(name: String, thread: Long) = Intent(name, address(thread), app, NotificationReceiver::class.java).putExtra(EXTRA_THREAD, thread)
+
+    private fun action(text: Int, intent: Intent, thread: Long, meaning: Int = NotificationCompat.Action.SEMANTIC_ACTION_NONE) = NotificationCompat.Action.Builder(
+        0, app.getString(text), PendingIntent.getBroadcast(app, thread.toInt(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+    ).setSemanticAction(meaning).setShowsUserInterface(false).build()
+
+    private fun reply(thread: Long, address: String): NotificationCompat.Action {
+        val intent = intent(NotificationReceiver.REPLY, thread).putExtra(NotificationReceiver.ADDRESS, address)
+        // Android writes the answer into this one, so it must be possible to change it. It can only go to this app.
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        return NotificationCompat.Action.Builder(0, app.getString(R.string.reply), PendingIntent.getBroadcast(app, thread.toInt(), intent, flags))
+            .addRemoteInput(RemoteInput.Builder(NotificationReceiver.TEXT).setLabel(app.getString(R.string.reply)).build())
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            // Android would guess answers from the words of the message
+            .setAllowGeneratedReplies(false)
+            .build()
+    }
+}

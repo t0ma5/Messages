@@ -1,0 +1,234 @@
+// What Android tells this app: a message has arrived, was sent, was delivered; a button of a notification was pressed
+package messages.app
+
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
+import android.provider.Telephony.Sms
+import android.telephony.SmsMessage
+import android.telephony.SubscriptionManager
+import android.util.Log
+import android.widget.Toast
+import androidx.core.app.RemoteInput
+import androidx.core.content.contentValuesOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import messages.app.data.UNKNOWN_SENDER
+import messages.app.data.parseNotice
+
+// Android gives a receiver about 10 seconds and keeps the app alive until then
+private fun BroadcastReceiver.work(context: Context, block: suspend (MessagesApp) -> Unit) {
+    val pending = goAsync()
+    val app = context.applicationContext as MessagesApp
+    app.scope.launch(Dispatchers.IO) {
+        try {
+            block(app)
+        } catch (e: RuntimeException) {
+            Log.e("Messages", "A receiver failed", e)
+        } finally {
+            pending.finish()
+        }
+    }
+}
+
+private fun simOf(intent: Intent) = intent.getIntExtra(SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, intent.getIntExtra("subscription", -1))
+
+class SmsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Sms.Intents.SMS_DELIVER_ACTION) return
+        work(context) { app -> receive(app, Sms.Intents.getMessagesFromIntent(intent).orEmpty().filterNotNull(), simOf(intent)) }
+    }
+
+    private suspend fun receive(app: MessagesApp, parts: List<SmsMessage>, sim: Int) {
+        val first = parts.firstOrNull() ?: return
+        // Also one without a sender is kept
+        val address = first.displayOriginatingAddress.orEmpty().ifBlank { UNKNOWN_SENDER }
+        val text = parts.joinToString("") { it.displayMessageBody.orEmpty() }
+        // Without a conversation: Android finds the right one or makes it
+        val values = contentValuesOf(
+            Sms.ADDRESS to address,
+            Sms.BODY to text,
+            Sms.DATE to System.currentTimeMillis(),
+            Sms.DATE_SENT to first.timestampMillis,
+            Sms.READ to 0,
+            Sms.SEEN to 0,
+            Sms.PROTOCOL to first.protocolIdentifier,
+            Sms.REPLY_PATH_PRESENT to if (first.isReplyPathPresent) 1 else 0,
+            Sms.SERVICE_CENTER to first.serviceCenterAddress,
+            Sms.SUBSCRIPTION_ID to sim,
+        )
+        if (!first.pseudoSubject.isNullOrEmpty()) values.put(Sms.SUBJECT, first.pseudoSubject)
+
+        // Saved first, everything else after that
+        var saved: Uri? = null
+        for (attempt in 1..3) {
+            saved = try {
+                app.store.insert(Sms.Inbox.CONTENT_URI, values)
+            } catch (e: RuntimeException) {
+                Log.e("Messages", "A message could not be saved, try $attempt", e)
+                null
+            }
+            if (saved != null) break
+            delay(500)
+        }
+        val message = saved?.lastPathSegment?.toLongOrNull()?.let(app.store::sms)
+        if (message == null) {
+            // The only place left where it can still be read
+            app.notifications.unsaved(address, text)
+            return
+        }
+        arrived(app, message.thread)
+    }
+}
+
+// Out of the archive, and a notification unless it is muted or open already
+private suspend fun arrived(app: MessagesApp, thread: Long) {
+    app.settings.archive(listOf(thread), false)
+    app.library.refreshSafely()
+    if (app.openThread != thread && thread.toString() !in app.settings.muted) app.notifications.arrived(thread)
+}
+
+private suspend fun messages.app.data.Library.refreshSafely() = withContext(Dispatchers.Main) { refresh() }
+
+// Only the notice that something is waiting. Loading it comes later.
+class MmsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val data = intent.getByteArrayExtra("data") ?: return
+        work(context) { app ->
+            val notice = parseNotice(data) ?: return@work
+            val uri = app.store.saveWaiting(notice, simOf(intent), System.currentTimeMillis()) ?: return@work
+            val thread = uri.lastPathSegment?.toLongOrNull()?.let(app.store::threadOfMms) ?: return@work
+            arrived(app, thread)
+        }
+    }
+}
+
+class SentReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val uri = intent.data ?: return
+        val result = resultCode
+        work(context) { app ->
+            if (app.sender.sent(uri, result, intent.getBooleanExtra(IS_LAST, true))) {
+                val message = uri.lastPathSegment?.toLongOrNull()?.let(app.store::sms)
+                if (message != null && app.openThread != message.thread) app.notifications.notSent(message)
+            }
+        }
+    }
+
+    companion object {
+        const val IS_LAST = "last"
+    }
+}
+
+class DeliveredReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val uri = intent.data ?: return
+        val report = intent.getByteArrayExtra("pdu") ?: return
+        val format = intent.getStringExtra("format")
+        work(context) { app ->
+            val status = SmsMessage.createFromPdu(report, format)?.status ?: return@work
+            app.sender.delivered(uri, simpleStatus(status, format))
+        }
+    }
+}
+
+// Two kinds of networks tell it in two ways
+fun simpleStatus(status: Int, format: String?): Int = if (format == SmsMessage.FORMAT_3GPP2) {
+    when (status shr 24 and 0x03) {
+        0 -> if (status shr 16 and 0x3F == 0x02) Sms.STATUS_COMPLETE else Sms.STATUS_PENDING
+        3 -> Sms.STATUS_FAILED
+        else -> Sms.STATUS_PENDING
+    }
+} else {
+    when {
+        status < Sms.STATUS_PENDING -> Sms.STATUS_COMPLETE
+        status < Sms.STATUS_FAILED -> Sms.STATUS_PENDING
+        else -> Sms.STATUS_FAILED
+    }
+}
+
+class NotificationReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val thread = intent.getLongExtra(EXTRA_THREAD, -1)
+        when (intent.action) {
+            READ -> work(context) { app ->
+                app.notifications.cancel(thread)
+                app.store.markRead(thread)
+            }
+            REPLY -> {
+                val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(TEXT)?.toString()
+                val address = intent.getStringExtra(ADDRESS)
+                if (text.isNullOrBlank() || address == null) return
+                work(context) { app ->
+                    app.store.markRead(thread)
+                    val sent = app.sender.send(address, text, app.sender.simFor(thread))
+                    if (sent != null) {
+                        app.notifications.cancel(thread)
+                    } else {
+                        // What was written must not vanish with the notification
+                        app.notifications.unsent(thread, address, text)
+                    }
+                }
+            }
+            COPY -> {
+                val code = intent.getStringExtra(TEXT) ?: return
+                copy(context, code, isSecret = true)
+                work(context) { app ->
+                    app.notifications.cancel(thread)
+                    app.store.markRead(thread)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val READ = "messages.app.READ"
+        const val REPLY = "messages.app.REPLY"
+        const val COPY = "messages.app.COPY"
+        const val TEXT = "text"
+        const val ADDRESS = "address"
+    }
+}
+
+fun copy(context: Context, text: String, isSecret: Boolean = false) {
+    val clip = ClipData.newPlainText(context.getString(R.string.message), text)
+    if (isSecret && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // Android then doesn't show it on the screen
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    // From Android 13 on, Android says so itself
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+}
+
+// "I can't talk now": the phone app gives the number and the words
+class AnswerService : Service() {
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val app = application as MessagesApp
+        val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
+        val request = intent?.let(::readRequest)
+        app.scope.launch(Dispatchers.IO) {
+            try {
+                if (intent?.action == android.telephony.TelephonyManager.ACTION_RESPOND_VIA_MESSAGE && !text.isNullOrBlank()) {
+                    for (address in request?.to.orEmpty()) app.sender.send(address, text, app.sender.simFor(app.store.threadOf(listOf(address))))
+                }
+            } catch (e: RuntimeException) {
+                Log.e("Messages", "The answer to a call was not sent", e)
+            } finally {
+                stopSelf(startId)
+            }
+        }
+        return START_NOT_STICKY
+    }
+}

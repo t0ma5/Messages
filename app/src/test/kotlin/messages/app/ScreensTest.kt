@@ -1,0 +1,170 @@
+package messages.app
+
+import android.Manifest.permission.READ_CONTACTS
+import android.Manifest.permission.READ_SMS
+import android.app.role.RoleManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.provider.Telephony.Sms
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val ANNA = "+358401111111"
+private const val BEN = "+358402222222"
+
+// Runs the real app without a phone, and saves pictures of it in build/screenshots
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w360dp-h740dp-xhdpi")
+class ScreensTest {
+    private val now = System.currentTimeMillis()
+
+    // The app reads the messages as soon as it starts, so they must be there before
+    @get:Rule(order = 0)
+    val phone = object : ExternalResource() {
+        override fun before() {
+            FakeTelephony.install()
+            val app = ApplicationProvider.getApplicationContext<MessagesApp>()
+            shadowOf(app).grantPermissions(READ_SMS, READ_CONTACTS)
+            shadowOf(app.getSystemService(RoleManager::class.java)).apply {
+                addAvailableRole(RoleManager.ROLE_SMS)
+                addHeldRole(RoleManager.ROLE_SMS)
+            }
+            val day = 86_400_000L
+            FakeTelephony.sms(ANNA, "Are you coming at six?", now - day - 120_000)
+            FakeTelephony.sms(ANNA, "Yes, bringing cake", now - day - 60_000, Sms.MESSAGE_TYPE_SENT, status = Sms.STATUS_COMPLETE)
+            FakeTelephony.sms(ANNA, "Great. The way there: https://example.com/map", now - 60_000, read = false)
+            FakeTelephony.sms(BEN, "See you", now - 3 * day, Sms.MESSAGE_TYPE_FAILED)
+            FakeTelephony.sms("Posti", "Your parcel is here. Code 482913", now - 5 * day)
+            FakeTelephony.mms(listOf(ANNA, BEN), BEN, "Hello both of you", now - 6 * day)
+        }
+    }
+
+    @get:Rule(order = 1)
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private val app get() = rule.activity.application as MessagesApp
+
+    private fun waitFor(condition: () -> Boolean) = rule.waitUntil(20_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
+    }
+
+    private fun waitForText(text: String) = waitFor { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun picture(name: String) {
+        rule.waitForIdle()
+        val file = File(System.getProperty("screenshots")!!, "$name.png").apply { parentFile!!.mkdirs() }
+        rule.runOnUiThread {
+            // The window in front, for example a menu
+            val view = WindowInspector.getGlobalWindowViews().last { it.width > 0 && it.height > 0 }
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test
+    fun `list, conversation, light and large`() {
+        waitForText("Great. The way")
+        picture("list")
+        rule.onNodeWithText("Great. The way", substring = true).performClick()
+        waitForText("Yes, bringing cake")
+        // What is on the screen counts as read
+        waitFor { app.library.all?.none { it.unread > 0 } == true }
+        picture("conversation")
+        rule.runOnUiThread { app.settings.light = true }
+        picture("conversation-light")
+        rule.runOnUiThread { app.settings.light = false }
+        RuntimeEnvironment.setFontScale(2f)
+        picture("conversation-large")
+    }
+
+    @Test
+    fun `write and send`() {
+        waitForText("Great. The way")
+        rule.onNodeWithText("Great. The way", substring = true).performClick()
+        waitForText("Yes, bringing cake")
+        rule.onNode(hasSetTextAction()).performTextInput("On my way")
+        rule.onNodeWithText("Send").performClick()
+        waitForText("On my way")
+        waitFor { FakeTelephony.count("sms WHERE type = ${Sms.MESSAGE_TYPE_OUTBOX}") == 1 }
+        picture("sending")
+    }
+
+    @Test
+    fun `select, delete and undo`() {
+        waitForText("Great. The way")
+        val before = FakeTelephony.count("sms")
+        rule.onNodeWithText("Great. The way", substring = true).performTouchInput { longClick() }
+        rule.onNodeWithText("1 selected").assertExists()
+        picture("select")
+        rule.onNodeWithContentDescription("Delete").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Great. The way", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Undo").performClick()
+        waitForText("Great. The way")
+        assertEquals(before, FakeTelephony.count("sms"))
+    }
+
+    @Test
+    fun `search opens the message`() {
+        waitForText("Great. The way")
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("cake")
+        waitForText("Yes, bringing cake")
+        picture("search")
+        rule.onNodeWithText("Yes, bringing cake").performClick()
+        waitForText("Are you coming")
+    }
+
+    @Test
+    fun `a sender without a number, a group, settings`() {
+        waitForText("Your parcel")
+        rule.onNodeWithText("Your parcel", substring = true).performClick()
+        waitForText("You can't answer this sender")
+        picture("company")
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForText("Hello both of you")
+        rule.onNodeWithText("Hello both of you").performClick()
+        waitForText("Write to one person")
+        picture("group")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        waitForText("Delivery reports")
+        picture("settings")
+    }
+
+    @Test
+    fun `new message`() {
+        waitForText("Great. The way")
+        rule.onNodeWithContentDescription("New message").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("0403333333")
+        waitForText("Send to 0403333333")
+        picture("new")
+        rule.onNodeWithText("Send to 0403333333").performClick()
+        waitFor { rule.onAllNodesWithText("Write a message").fetchSemanticsNodes().isNotEmpty() }
+    }
+}

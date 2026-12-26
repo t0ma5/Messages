@@ -1,0 +1,363 @@
+// Reads and changes Android's own store of messages. There is no copy of it in this app.
+// Everything here waits for the store, so never call it on the main thread.
+package messages.app.data
+
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.provider.BaseColumns
+import android.provider.Telephony.Mms
+import android.provider.Telephony.Sms
+import android.provider.Telephony.TextBasedSmsColumns
+import android.provider.Telephony.Threads
+import androidx.core.content.contentValuesOf
+import androidx.core.net.toUri
+
+// SMS and MMS are counted separately, so the number alone is not enough
+data class Key(val isMms: Boolean, val id: Long)
+
+data class Conversation(
+    val id: Long,
+    val addresses: List<String>,
+    // Empty: a message without words, such as a picture
+    val text: String,
+    val date: Long,
+    val unread: Int = 0,
+    val draft: String? = null,
+    // The last message could not be sent
+    val isFailed: Boolean = false,
+)
+
+enum class State { RECEIVED, SENDING, SENT, DELIVERED, FAILED }
+
+data class Attachment(val id: Long, val type: String) {
+    val uri: Uri get() = ContentUris.withAppendedId(Mms.Part.CONTENT_URI, id)
+    val isPicture get() = type.startsWith("image/")
+}
+
+data class Message(
+    val key: Key,
+    val thread: Long,
+    val address: String,
+    val text: String,
+    val date: Long,
+    val state: State,
+    val isRead: Boolean = true,
+    // When it was sent, as told by the sender's side; 0 = unknown
+    val sent: Long = 0,
+    val sim: Int = -1,
+    // Why it was not sent, a number of SmsManager
+    val error: Int = 0,
+    val attachments: List<Attachment> = emptyList(),
+    // Android told that a picture message is waiting, but it isn't loaded
+    val isWaiting: Boolean = false,
+) {
+    val isMine get() = state != State.RECEIVED
+}
+
+class Page(val messages: List<Message>, val hasMore: Boolean)
+
+class Found(val message: Message, val addresses: List<String>)
+
+// From the standard for MMS, PduHeaders in Android
+const val MMS_SENT = 128
+const val MMS_WAITING = 130
+const val MMS_RECEIVED = 132
+const val MMS_FROM = 137
+const val MMS_UTF8 = 106
+const val MMS_SELF = "insert-address-token"
+
+private const val CHUNK = 500
+private const val MAX_FOUND = 200
+private const val MAX_TEXT = 100_000
+
+private val simpleThreads: Uri = Threads.CONTENT_URI.buildUpon().appendQueryParameter("simple", "true").build()
+private val canonicalAddresses: Uri = "content://mms-sms/canonical-addresses".toUri()
+
+fun <T> ContentResolver.rows(uri: Uri, columns: Array<String>?, where: String? = null, args: Array<String>? = null, order: String? = null, read: (Cursor) -> T): List<T> =
+    query(uri, columns, where, args, order)?.use { cursor ->
+        ArrayList<T>(cursor.count).apply { while (cursor.moveToNext()) add(read(cursor)) }
+    }.orEmpty()
+
+fun Cursor.text(column: Int): String = getString(column).orEmpty()
+
+class Store(private val context: Context) {
+    private val resolver = context.contentResolver
+
+    fun conversations(): List<Conversation> {
+        val addresses = resolver.rows(canonicalAddresses, null) {
+            it.getLong(it.getColumnIndexOrThrow(BaseColumns._ID)) to it.text(it.getColumnIndexOrThrow("address"))
+        }.toMap()
+        val unread = unread()
+        val drafts = drafts()
+        val failed = resolver.rows(Sms.CONTENT_URI, arrayOf(Sms.THREAD_ID, Sms.DATE), "${Sms.TYPE} = ${Sms.MESSAGE_TYPE_FAILED}") {
+            it.getLong(0) to it.getLong(1)
+        }.groupingBy { it.first }.fold(0L) { newest, row -> maxOf(newest, row.second) }
+
+        val columns = arrayOf(Threads._ID, Threads.DATE, Threads.RECIPIENT_IDS, Threads.SNIPPET, Threads.SNIPPET_CHARSET, Threads.MESSAGE_COUNT)
+        return resolver.rows(simpleThreads, columns) { row ->
+            val id = row.getLong(0)
+            val draft = drafts[id]
+            val people = row.text(2).split(' ').mapNotNull { it.toLongOrNull() }.mapNotNull { addresses[it] }.filter { it.isNotEmpty() }
+            // Drafts are not counted by Android
+            if ((row.getInt(5) == 0 && draft == null) || people.isEmpty()) return@rows null
+            val date = row.getLong(1)
+            val text = decode(row.text(3), row.getInt(4))
+            Conversation(
+                id, people,
+                text.ifEmpty { if (row.getInt(5) > 0) lastMmsText(id) else "" },
+                maxOf(date, draft?.second ?: 0),
+                unread[id] ?: 0,
+                draft?.first,
+                // Android writes the date of a conversation in whole seconds
+                isFailed = (failed[id] ?: 0) >= date - 1_000,
+            )
+        }.filterNotNull().sortedByDescending { it.date }
+    }
+
+    private fun unread(): Map<Long, Int> {
+        val sms = resolver.rows(Sms.CONTENT_URI, arrayOf(Sms.THREAD_ID), "${Sms.READ} = 0 AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_INBOX}") { it.getLong(0) }
+        val mms = resolver.rows(Mms.CONTENT_URI, arrayOf(Mms.THREAD_ID), "${Mms.READ} = 0 AND ${Mms.MESSAGE_BOX} = ${Mms.MESSAGE_BOX_INBOX}") { it.getLong(0) }
+        return (sms + mms).groupingBy { it }.eachCount()
+    }
+
+    private fun drafts(): Map<Long, Pair<String, Long>> =
+        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms.THREAD_ID, Sms.BODY, Sms.DATE), "${Sms.TYPE} = ${Sms.MESSAGE_TYPE_DRAFT}", order = "${Sms.DATE} ASC") {
+            it.getLong(0) to (it.text(1) to it.getLong(2))
+        }.filter { it.second.first.isNotBlank() }.toMap()
+
+    // Android only keeps the subject of an MMS for the list
+    private fun lastMmsText(thread: Long): String {
+        val id = resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "${Mms.THREAD_ID} = ?", arrayOf("$thread"), "${Mms.DATE} DESC LIMIT 1") { it.getLong(0) }.firstOrNull()
+        return if (id == null) "" else parts(listOf(id))[id]?.first.orEmpty()
+    }
+
+    fun addressesOf(thread: Long): List<String> {
+        val ids = resolver.rows(simpleThreads, arrayOf(Threads.RECIPIENT_IDS), "${Threads._ID} = ?", arrayOf("$thread")) { it.text(0) }.firstOrNull().orEmpty()
+            .split(' ').mapNotNull { it.toLongOrNull() }
+        if (ids.isEmpty()) return emptyList()
+        return resolver.rows(canonicalAddresses, null, "${BaseColumns._ID} IN (${ids.joinToString()})") { it.text(it.getColumnIndexOrThrow("address")) }
+            .filter { it.isNotEmpty() }
+    }
+
+    fun threadOf(addresses: Collection<String>): Long = Threads.getOrCreateThreadId(context, addresses.toSet())
+
+    // The newest messages of a conversation, newest first
+    fun messages(thread: Long, limit: Int, isGroup: Boolean): Page {
+        val args = arrayOf("$thread")
+        val sms = sms("${Sms.THREAD_ID} = ? AND ${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}", args, "${Sms.DATE} DESC, ${Sms._ID} DESC LIMIT $limit")
+        val mms = mms("${Mms.THREAD_ID} = ?", args, "${Mms.DATE} DESC, ${Mms._ID} DESC LIMIT $limit", withSender = isGroup)
+        val all = (sms + mms).sortedWith(compareByDescending<Message> { it.date }.thenByDescending { it.key.id })
+        return Page(all.take(limit), all.size > limit || sms.size == limit || mms.size == limit)
+    }
+
+    // How many messages must be read so that the one of this date is among them
+    fun placeOf(thread: Long, date: Long): Int {
+        val sms = resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), "${Sms.THREAD_ID} = ? AND ${Sms.DATE} >= ?", arrayOf("$thread", "$date")) { }
+        val mms = resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "${Mms.THREAD_ID} = ? AND ${Mms.DATE} >= ?", arrayOf("$thread", "${date / 1000}")) { }
+        return sms.size + mms.size
+    }
+
+    fun unreadMessages(thread: Long, isGroup: Boolean): List<Message> {
+        val args = arrayOf("$thread")
+        val sms = sms("${Sms.THREAD_ID} = ? AND ${Sms.READ} = 0 AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_INBOX}", args, "${Sms.DATE} DESC LIMIT 10")
+        val mms = mms("${Mms.THREAD_ID} = ? AND ${Mms.READ} = 0 AND ${Mms.MESSAGE_BOX} = ${Mms.MESSAGE_BOX_INBOX}", args, "${Mms.DATE} DESC LIMIT 10", isGroup)
+        return (sms + mms).sortedBy { it.date }.takeLast(10)
+    }
+
+    fun sms(id: Long): Message? = sms("${Sms._ID} = ?", arrayOf("$id"), null).firstOrNull()
+
+    fun threadOfMms(id: Long): Long? = resolver.rows(Mms.CONTENT_URI, arrayOf(Mms.THREAD_ID), "${Mms._ID} = ?", arrayOf("$id")) { it.getLong(0) }.firstOrNull()
+
+    // The SIM that was used last in a conversation
+    fun lastSim(thread: Long): Int =
+        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms.SUBSCRIPTION_ID), "${Sms.THREAD_ID} = ? AND ${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}", arrayOf("$thread"), "${Sms.DATE} DESC LIMIT 1") {
+            if (it.isNull(0)) -1 else it.getInt(0)
+        }.firstOrNull() ?: -1
+
+    private fun sms(where: String, args: Array<String>?, order: String?): List<Message> {
+        val columns = arrayOf(Sms._ID, Sms.THREAD_ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.TYPE, Sms.READ, Sms.DATE_SENT, Sms.SUBSCRIPTION_ID, Sms.STATUS, Sms.ERROR_CODE)
+        return resolver.rows(Sms.CONTENT_URI, columns, where, args, order) {
+            Message(
+                Key(false, it.getLong(0)), it.getLong(1), it.text(2), it.text(3), it.getLong(4),
+                stateOf(it.getInt(5), if (it.isNull(9)) Sms.STATUS_NONE else it.getInt(9)),
+                it.getInt(6) != 0, it.getLong(7), if (it.isNull(8)) -1 else it.getInt(8), it.getInt(10),
+            )
+        }
+    }
+
+    private fun stateOf(type: Int, status: Int) = when (type) {
+        Sms.MESSAGE_TYPE_SENT -> if (status == Sms.STATUS_COMPLETE) State.DELIVERED else State.SENT
+        Sms.MESSAGE_TYPE_OUTBOX, Sms.MESSAGE_TYPE_QUEUED -> State.SENDING
+        Sms.MESSAGE_TYPE_FAILED -> State.FAILED
+        else -> State.RECEIVED
+    }
+
+    private fun mms(where: String, args: Array<String>?, order: String?, withSender: Boolean): List<Message> {
+        val columns = arrayOf(Mms._ID, Mms.THREAD_ID, Mms.DATE, Mms.MESSAGE_BOX, Mms.READ, Mms.SUBJECT, Mms.SUBJECT_CHARSET, Mms.SUBSCRIPTION_ID, Mms.MESSAGE_TYPE, Mms.DATE_SENT)
+        val kinds = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_WAITING, $MMS_RECEIVED) AND ${Mms.MESSAGE_BOX} != ${Mms.MESSAGE_BOX_DRAFTS}"
+        val messages = resolver.rows(Mms.CONTENT_URI, columns, "($where) AND $kinds", args, order) {
+            Message(
+                Key(true, it.getLong(0)), it.getLong(1), "", decode(it.text(5), it.getInt(6)), it.getLong(2) * 1000,
+                when (it.getInt(3)) {
+                    Mms.MESSAGE_BOX_SENT -> State.SENT
+                    Mms.MESSAGE_BOX_OUTBOX -> State.SENDING
+                    Mms.MESSAGE_BOX_FAILED -> State.FAILED
+                    else -> State.RECEIVED
+                },
+                it.getInt(4) != 0, it.getLong(9) * 1000, if (it.isNull(7)) -1 else it.getInt(7),
+                isWaiting = it.getInt(8) == MMS_WAITING,
+            )
+        }
+        val parts = parts(messages.map { it.key.id })
+        return messages.map { message ->
+            val (text, attachments) = parts[message.key.id] ?: ("" to emptyList())
+            message.copy(
+                address = if (withSender && !message.isMine) senderOf(message.key.id) else "",
+                text = listOf(message.text, text).filter { it.isNotBlank() }.distinct().joinToString("\n"),
+                attachments = attachments,
+            )
+        }
+    }
+
+    // The words and the files of picture messages
+    private fun parts(ids: List<Long>): Map<Long, Pair<String, List<Attachment>>> {
+        val texts = HashMap<Long, MutableList<String>>()
+        val files = HashMap<Long, MutableList<Attachment>>()
+        for (some in ids.chunked(CHUNK)) {
+            val columns = arrayOf(Mms.Part._ID, Mms.Part.MSG_ID, Mms.Part.CONTENT_TYPE, Mms.Part.TEXT)
+            resolver.rows(Mms.Part.CONTENT_URI, columns, "${Mms.Part.MSG_ID} IN (${some.joinToString()})", order = "${Mms.Part._ID} ASC") {
+                val message = it.getLong(1)
+                val type = it.text(2).lowercase()
+                when {
+                    type == "application/smil" -> {}
+                    type == "text/plain" -> texts.getOrPut(message) { ArrayList() } += it.text(3).take(MAX_TEXT)
+                    else -> files.getOrPut(message) { ArrayList() } += Attachment(it.getLong(0), type)
+                }
+            }
+        }
+        return ids.associateWith { id -> texts[id].orEmpty().filter { it.isNotBlank() }.joinToString("\n") to files[id].orEmpty() }
+    }
+
+    private fun senderOf(mms: Long): String =
+        resolver.rows(Mms.Addr.getAddrUriForMessage("$mms"), arrayOf(Mms.Addr.ADDRESS), "${Mms.Addr.TYPE} = $MMS_FROM") { it.text(0) }
+            .firstOrNull { it != MMS_SELF }.orEmpty()
+
+    fun find(words: String, thread: Long?): List<Found> {
+        // SQLite only knows that A and a are the same letter, not Ä and ä
+        val patterns = listOf(words, words.lowercase(), words.uppercase(), words.lowercase().replaceFirstChar { it.uppercase() }).distinct().map { "%${escapeLike(it)}%" }
+        val inThread = if (thread == null) "" else " AND thread_id = $thread"
+        fun like(column: String) = patterns.joinToString(" OR ", "(", ")") { "$column LIKE ? ESCAPE '\\'" }
+        val sms = sms("${like(Sms.BODY)} AND ${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}$inThread", patterns.toTypedArray(), "${Sms.DATE} DESC LIMIT $MAX_FOUND")
+        val withText = resolver.rows(Mms.Part.CONTENT_URI, arrayOf(Mms.Part.MSG_ID), "${Mms.Part.CONTENT_TYPE} = 'text/plain' AND ${like(Mms.Part.TEXT)}", patterns.toTypedArray()) { it.getLong(0) }
+        val mms = withText.distinct().chunked(CHUNK).flatMap { mms("${Mms._ID} IN (${it.joinToString()})$inThread", null, null, withSender = false) }
+        val addresses = HashMap<Long, List<String>>()
+        return (sms + mms).sortedByDescending { it.date }.take(MAX_FOUND).map { Found(it, addresses.getOrPut(it.thread) { addressesOf(it.thread) }) }
+    }
+
+    fun markRead(thread: Long) {
+        val values = contentValuesOf(TextBasedSmsColumns.READ to 1, TextBasedSmsColumns.SEEN to 1)
+        resolver.update(Sms.CONTENT_URI, values, "${Sms.THREAD_ID} = ? AND ${Sms.READ} = 0", arrayOf("$thread"))
+        resolver.update(Mms.CONTENT_URI, values, "${Mms.THREAD_ID} = ? AND ${Mms.READ} = 0", arrayOf("$thread"))
+    }
+
+    // Everything in these conversations. Not what arrives after "time" and nobody has seen yet.
+    fun keysOf(threads: Collection<Long>, time: Long): Set<Key> {
+        val within = "thread_id IN (${threads.joinToString()})"
+        val sms = resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), "$within AND NOT (${Sms.DATE} > $time AND ${Sms.READ} = 0)") { Key(false, it.getLong(0)) }
+        val mms = resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "$within AND NOT (${Mms.DATE} > ${time / 1000} AND ${Mms.READ} = 0)") { Key(true, it.getLong(0)) }
+        return (sms + mms).toSet()
+    }
+
+    fun delete(keys: Collection<Key>) {
+        for ((isMms, some) in keys.groupBy({ it.isMms }, { it.id })) {
+            for (ids in some.chunked(CHUNK)) {
+                resolver.delete(if (isMms) Mms.CONTENT_URI else Sms.CONTENT_URI, "${BaseColumns._ID} IN (${ids.joinToString()})", null)
+            }
+        }
+    }
+
+    fun isEmpty(thread: Long): Boolean =
+        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), "${Sms.THREAD_ID} = ?", arrayOf("$thread"), "${Sms._ID} LIMIT 1") { }.isEmpty() &&
+            resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "${Mms.THREAD_ID} = ?", arrayOf("$thread"), "${Mms._ID} LIMIT 1") { }.isEmpty()
+
+    fun draft(thread: Long): String = draftRows(thread).firstOrNull()?.second.orEmpty()
+
+    @Synchronized
+    fun saveDraft(thread: Long, address: String, text: String) {
+        val old = draftRows(thread)
+        if (text.isBlank()) {
+            if (old.isNotEmpty()) delete(old.map { Key(false, it.first) })
+            return
+        }
+        if (old.firstOrNull()?.second == text) return
+        val values = contentValuesOf(Sms.BODY to text, Sms.DATE to System.currentTimeMillis())
+        if (old.isNotEmpty()) {
+            resolver.update(ContentUris.withAppendedId(Sms.CONTENT_URI, old.first().first), values, null, null)
+        } else {
+            values.put(Sms.ADDRESS, address)
+            values.put(Sms.THREAD_ID, thread)
+            values.put(Sms.READ, 1)
+            values.put(Sms.SEEN, 1)
+            resolver.insert(Sms.Draft.CONTENT_URI, values)
+        }
+    }
+
+    private fun draftRows(thread: Long): List<Pair<Long, String>> =
+        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID, Sms.BODY), "${Sms.THREAD_ID} = ? AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_DRAFT}", arrayOf("$thread"), "${Sms.DATE} DESC") {
+            it.getLong(0) to it.text(1)
+        }
+
+    // The number of the new row, or null if Android didn't take it
+    fun insert(uri: Uri, values: ContentValues): Uri? = resolver.insert(uri, values)
+
+    // Android writes "now" as the date of a conversation when an old message is put in. This makes it look again,
+    // although nothing is deleted.
+    fun repairDates() {
+        resolver.delete(Threads.CONTENT_URI, "1 = 0", null)
+    }
+
+    // A notice that a picture message is waiting at the phone company
+    fun saveWaiting(notice: MmsNotice, sim: Int, now: Long): Uri? {
+        val sender = notice.from.ifEmpty { UNKNOWN_SENDER }
+        // Some companies tell the same thing again and again until the message is loaded
+        val known = resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "${Mms.CONTENT_LOCATION} = ? AND ${Mms.TRANSACTION_ID} = ?", arrayOf(notice.location, notice.transaction)) { it.getLong(0) }
+        if (known.isNotEmpty()) return null
+        val values = contentValuesOf(
+            Mms.THREAD_ID to threadOf(listOf(sender)),
+            Mms.MESSAGE_TYPE to MMS_WAITING,
+            Mms.MESSAGE_BOX to Mms.MESSAGE_BOX_INBOX,
+            Mms.DATE to now / 1000,
+            Mms.READ to 0,
+            Mms.SEEN to 0,
+            Mms.CONTENT_LOCATION to notice.location,
+            Mms.TRANSACTION_ID to notice.transaction,
+            Mms.MMS_VERSION to notice.version,
+            Mms.MESSAGE_SIZE to notice.size,
+            Mms.EXPIRY to notice.expires(now),
+            Mms.SUBSCRIPTION_ID to sim,
+        )
+        if (notice.subject.isNotEmpty()) {
+            values.put(Mms.SUBJECT, String(notice.subject.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1))
+            values.put(Mms.SUBJECT_CHARSET, MMS_UTF8)
+        }
+        val uri = resolver.insert(Mms.Inbox.CONTENT_URI, values) ?: return null
+        resolver.insert(
+            Mms.Addr.getAddrUriForMessage(uri.lastPathSegment!!),
+            contentValuesOf(Mms.Addr.ADDRESS to sender, Mms.Addr.TYPE to MMS_FROM, Mms.Addr.CHARSET to MMS_UTF8),
+        )
+        return uri
+    }
+}
+
+// What Android's own code uses when nothing is known about the sender
+const val UNKNOWN_SENDER = "Unknown"
+
+// % and _ mean "anything" to SQLite
+fun escapeLike(words: String) = words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+// Subjects of MMS are kept as if each byte was a letter
+fun decode(text: String, charset: Int): String = if (charset == MMS_UTF8) String(text.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8) else text

@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Messages</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="undo">Undo</string>
+    <string name="close">Close</string>
+    <string name="menu">Menu</string>
+    <string name="you">You</string>
+    <string name="unknown">Unknown</string>
+    <string name="message">Message</string>
+    <string name="copied">Copied</string>
+
+    <!-- Becoming the SMS app -->
+    <string name="start_text">No access to your messages</string>
+    <string name="make_sms_app">Make this the SMS app</string>
+    <string name="only_look">Only look</string>
+    <string name="not_sms_app">This is not your SMS app, so it can only show messages.</string>
+    <string name="change">Change</string>
+    <string name="refused_title">Android didn\'t allow it</string>
+    <string name="refused_text">If Android said that the setting is restricted: open the app info, press the three dots at the top, then \"Allow restricted settings\". After that, try again here.</string>
+    <string name="app_info">App info</string>
+    <string name="no_notifications">Notifications are off. You won\'t see when a message arrives.</string>
+    <string name="turn_on">Turn on</string>
+
+    <!-- List -->
+    <string name="no_messages">No messages yet</string>
+    <string name="empty_archive">The archive is empty</string>
+    <string name="new_message">New message</string>
+    <string name="search">Search</string>
+    <string name="close_search">Close search</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="select">Select</string>
+    <string name="archive">Archive</string>
+    <string name="settings">Settings</string>
+    <string name="draft">Draft</string>
+    <string name="not_sent">Not sent</string>
+    <string name="picture_message">Picture message</string>
+    <string name="picture_waiting">Picture message, can\'t be opened yet</string>
+    <plurals name="unread">
+        <item quantity="one">%d new</item>
+        <item quantity="other">%d new</item>
+    </plurals>
+    <plurals name="selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <string name="mark_read">Mark as read</string>
+    <string name="to_archive">Move to archive</string>
+    <string name="from_archive">Move out of archive</string>
+    <string name="archived">Archived</string>
+    <string name="unarchived">Moved out of the archive</string>
+    <string name="pin">Pin</string>
+    <string name="pinned">Pinned</string>
+    <string name="mute">Mute</string>
+    <string name="muted">Muted</string>
+    <string name="delete">Delete</string>
+    <plurals name="conversations_deleted">
+        <item quantity="one">Conversation deleted</item>
+        <item quantity="other">%d conversations deleted</item>
+    </plurals>
+    <string name="message_deleted">Message deleted</string>
+
+    <!-- Conversation -->
+    <string name="call">Call</string>
+    <string name="add_contact">Add to contacts</string>
+    <string name="block">Block</string>
+    <string name="unblock">Unblock</string>
+    <string name="blocked">Blocked. Messages from this number are lost, nobody sees them.</string>
+    <string name="unblocked">Unblocked</string>
+    <string name="block_failed">Android can\'t block this sender</string>
+    <string name="write_message">Write a message</string>
+    <string name="send">Send</string>
+    <string name="sending">Sending</string>
+    <string name="sent">Sent</string>
+    <string name="delivered">Delivered</string>
+    <string name="received">Received</string>
+    <string name="try_again">Try again</string>
+    <string name="no_signal">No signal</string>
+    <string name="airplane_mode">Airplane mode is on</string>
+    <string name="send_failed">The message was not saved and not sent. The text is still here.</string>
+    <plurals name="sms_count">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+    </plurals>
+    <string name="sim">SIM %d</string>
+    <string name="sim_label">Sends with SIM %1$d, %2$s. Press to change.</string>
+    <string name="cant_answer">You can\'t answer this sender.</string>
+    <string name="group_note">Answers to the whole group are not possible.</string>
+    <string name="write_to_one">Write to one person</string>
+    <string name="copy">Copy</string>
+    <string name="select_text">Select text</string>
+    <string name="share">Share</string>
+    <string name="details">Details</string>
+    <string name="from">From</string>
+    <string name="to">To</string>
+    <string name="error_number">Number of the error</string>
+    <string name="open_link">Open this address?</string>
+    <string name="open">Open</string>
+    <string name="picture">Picture</string>
+    <string name="video">Video</string>
+    <string name="sound">Sound</string>
+    <string name="contact">Contact</string>
+    <string name="file">File</string>
+    <string name="cant_open">No app can open this</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+
+    <!-- New message -->
+    <string name="name_or_number">Name or number</string>
+    <string name="send_to">Send to %s</string>
+    <string name="several">Several</string>
+    <string name="several_note">Everyone gets a message of their own.</string>
+    <string name="not_a_number">Write a name from your contacts, or a number.</string>
+    <string name="allow_contacts">Allow contacts</string>
+    <string name="contacts_note">With access to your contacts you see names instead of numbers.</string>
+    <plurals name="sent_to">
+        <item quantity="one">Sending to %d person</item>
+        <item quantity="other">Sending to %d people</item>
+    </plurals>
+    <string name="sent_to_some">Sending to %1$d, not to %2$d</string>
+
+    <!-- Notifications -->
+    <string name="new_messages">New messages</string>
+    <string name="not_sent_messages">Messages that were not sent or saved</string>
+    <string name="new_message_arrived">New message</string>
+    <string name="reply">Reply</string>
+    <string name="copy_code">Copy code</string>
+    <string name="not_sent_to">Not sent to %s</string>
+    <string name="not_saved_from">Not saved, from %s. The phone may be full.</string>
+
+    <!-- Settings -->
+    <string name="look">Look</string>
+    <string name="light_theme">Light theme</string>
+    <string name="messages">Messages</string>
+    <string name="delivery_reports">Delivery reports</string>
+    <string name="delivery_note">Shows when a message has arrived. Some phone companies charge for it.</string>
+    <string name="notifications">Notifications</string>
+    <string name="notifications_note">Sound, and what the lock screen shows</string>
+    <string name="blocked_numbers">Blocked numbers</string>
+    <string name="blocked_note">The list of the phone, also used for calls</string>
+    <string name="files">Files</string>
+    <string name="export_messages">Export messages</string>
+    <string name="export_note">Everyone who has the file can read it.</string>
+    <string name="import_messages">Import messages</string>
+    <string name="import_note">From this app, Fossify Messages or SMS Backup &amp; Restore. What is there stays.</string>
+    <string name="exporting">Exporting, %d messages so far</string>
+    <string name="importing">Importing, %d messages so far</string>
+    <plurals name="exported">
+        <item quantity="one">%d message exported</item>
+        <item quantity="other">%d messages exported</item>
+    </plurals>
+    <string name="exported_some">%1$d messages exported. %2$d of their pictures or files could not be read.</string>
+    <string name="export_failed">Nothing was exported. Is there enough room?</string>
+    <string name="export_cancelled">Cancelled. No file was saved.</string>
+    <plurals name="imported">
+        <item quantity="one">%d message imported</item>
+        <item quantity="other">%d messages imported</item>
+    </plurals>
+    <string name="imported_known">%d were there already</string>
+    <string name="imported_skipped">%d picture messages can\'t be read from this kind of file</string>
+    <string name="imported_failed">%d could not be read</string>
+    <string name="import_broken">This is not a file with messages, or it is damaged</string>
+    <string name="import_stopped">Stopped. What was imported stays.</string>
+    <string name="needs_sms_app">Make this the SMS app first</string>
+    <string name="about">About</string>
+    <string name="updates">Check for updates</string>
+    <string name="updates_note">Version %s. Opens the browser.</string>
+    <string name="licences">Licences</string>
+    <string name="licences_note">Whose work is in this app</string>
+    <string name="licences_text">Messages is free software under the AGPL-3.0. You may use, study, share and change it.\n\nIts rules for texts, files and message states follow Fossify Messages, GPL-3.0.\n\nFont: Montserrat, SIL Open Font License 1.1.\n\nThe phone icon: Feather, MIT. The mark of GitHub: Octicons, MIT.\n\nJetpack Compose, AndroidX and Kotlin: Apache License 2.0.\n\nThe full texts are with the source.</string>
+    <string name="github">Source on GitHub</string>
+</resources>

@@ -1,0 +1,544 @@
+// One conversation
+package messages.app.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.BlockedNumberContract
+import android.provider.BlockedNumberContract.BlockedNumbers
+import android.provider.ContactsContract
+import android.telephony.SmsManager
+import android.telephony.SmsMessage
+import android.util.Log
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.dp
+import androidx.core.content.contentValuesOf
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import messages.app.MessagesApp
+import messages.app.R
+import messages.app.copy
+import messages.app.data.Key
+import messages.app.data.Message
+import messages.app.data.Page
+import messages.app.data.Sim
+import messages.app.data.State
+import messages.app.data.canAnswer
+import messages.app.data.findLinks
+import messages.app.data.readable
+
+private const val STEP = 200
+
+// Messages closer together than this have one time below them
+private const val TOGETHER = 5 * 60 * 1000L
+
+@Composable
+fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.Chat, open: (Place) -> Unit, back: () -> Unit) {
+    val thread = place.thread
+    val scope = rememberCoroutineScope()
+    var people by remember { mutableStateOf<List<String>?>(null) }
+    var page by remember { mutableStateOf<Page?>(null) }
+    var limit by rememberSaveable { mutableIntStateOf(STEP) }
+    // The message a search has found, until it is on the screen
+    var target by rememberSaveable { mutableStateOf(place.date) }
+    val list = rememberLazyListState()
+
+    LaunchedEffect(thread) {
+        val date = place.date
+        val (found, needed) = io { app.store.addressesOf(thread) to if (date == null) 0 else app.store.placeOf(thread, date) } ?: (emptyList<String>() to 0)
+        app.contacts.load(found)
+        limit = maxOf(limit, needed + 20)
+        people = found
+    }
+    LaunchedEffect(thread, limit, people) {
+        val isGroup = (people ?: return@LaunchedEffect).size > 1
+        snapshotFlow { app.library.version }.conflate().collect {
+            io { app.store.messages(thread, limit, isGroup) }?.let { read ->
+                app.contacts.load(read.messages.map { it.address }.filter { it.isNotEmpty() })
+                page = read
+            }
+        }
+    }
+
+    // On the screen: no notifications for it, and what is there counts as read
+    var isOnScreen by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(thread) {
+        app.openThread = thread
+        isOnScreen = true
+        app.notifications.opened(thread)
+        onPauseOrDispose {
+            isOnScreen = false
+            if (app.openThread == thread) app.openThread = null
+        }
+    }
+    val shown = page?.messages?.filterNot(app.library::isHidden)
+    val hasUnread = shown?.any { !it.isRead && !it.isMine } == true
+    LaunchedEffect(hasUnread, isOnScreen, access.isSmsApp) {
+        if (hasUnread && isOnScreen && access.isSmsApp) app.library.markRead(listOf(thread))
+    }
+
+    LaunchedEffect(list) {
+        snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to list.layoutInfo.totalItemsCount }.distinctUntilChanged().collect { (last, count) ->
+            if (count > 0 && last > count - 20 && page?.hasMore == true && limit <= count + STEP / 2) limit += STEP
+        }
+    }
+    val newest = shown?.firstOrNull()
+    LaunchedEffect(newest?.key) {
+        // Whoever reads older messages isn't torn away from them, unless they have just written something
+        if (newest != null && target == null && (list.firstVisibleItemIndex <= 2 || newest.state == State.SENDING)) list.scrollToItem(0)
+    }
+    LaunchedEffect(shown != null, target) {
+        val date = target ?: return@LaunchedEffect
+        val index = shown?.indexOfFirst { it.date <= date } ?: return@LaunchedEffect
+        if (index >= 0) list.scrollToItem(index)
+        target = null
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().besideCutout().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
+        ChatTitle(app, access, messages, thread, people.orEmpty(), open, back)
+        if (shown == null) {
+            Box(Modifier.weight(1f))
+        } else {
+            LazyColumn(Modifier.weight(1f).page().align(Alignment.CenterHorizontally), list, PaddingValues(horizontal = SidePadding, vertical = 12.dp), reverseLayout = true) {
+                itemsIndexed(shown, { _, message -> "${message.key.isMms} ${message.key.id}" }) { i, message ->
+                    MessageItem(app, access, messages, message, newer = shown.getOrNull(i - 1), older = shown.getOrNull(i + 1), isGroup = people.orEmpty().size > 1)
+                }
+            }
+        }
+        val all = people
+        when {
+            all == null -> {}
+            all.size > 1 -> GroupNote(app, all) { address ->
+                scope.launch { io { app.store.threadOf(listOf(address)) }?.let { open(Place.Chat(it)) } }
+            }
+            all.size == 1 && canAnswer(all[0]) -> Writing(app, access, messages, thread, all[0], place.text)
+            else -> Text(
+                stringResource(R.string.cant_answer), Modifier.page().align(Alignment.CenterHorizontally).padding(horizontal = SidePadding, vertical = 18.dp),
+                MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+// null if Android refused
+suspend fun <T> io(work: () -> T): T? = withContext(Dispatchers.IO) {
+    try {
+        work()
+    } catch (e: RuntimeException) {
+        Log.e("Messages", "Android refused", e)
+        null
+    }
+}
+
+@Composable
+private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thread: Long, people: List<String>, open: (Place) -> Unit, back: () -> Unit) {
+    val settings = app.settings
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val address = people.singleOrNull()
+    val name = app.contacts.name(people)
+    var isBlocked by remember { mutableStateOf(false) }
+    LaunchedEffect(address, access.isSmsApp) {
+        if (address != null && access.isSmsApp) isBlocked = io { BlockedNumberContract.isBlocked(app, address) } == true
+    }
+    val cantOpen = stringResource(R.string.cant_open)
+    val archived = stringResource(R.string.archived)
+    val blocked = stringResource(R.string.blocked)
+    val unblocked = stringResource(R.string.unblocked)
+    val blockFailed = stringResource(R.string.block_failed)
+    val deleted = pluralStringResource(R.plurals.conversations_deleted, 1, 1)
+
+    // Asked in the menu and by "Undo"
+    fun block(number: String, on: Boolean, text: String, withUndo: Boolean) {
+        scope.launch {
+            val isDone = io {
+                if (on) {
+                    app.contentResolver.insert(BlockedNumbers.CONTENT_URI, contentValuesOf(BlockedNumbers.COLUMN_ORIGINAL_NUMBER to number)) != null
+                } else {
+                    BlockedNumberContract.unblock(app, number) > 0
+                }
+            } == true
+            if (isDone) isBlocked = on
+            messages.show(if (isDone) text else blockFailed, if (isDone && withUndo) ({ block(number, false, unblocked, false) }) else null)
+        }
+    }
+
+    TopRow {
+        IconAction(R.drawable.ic_back, stringResource(R.string.back), back, Modifier.padding(start = 6.dp))
+        Column(Modifier.weight(1f).padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+            // A name, so no capitals
+            Text(name, Modifier.semantics { heading() }, colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            if (address != null && app.contacts.isKnown(address)) {
+                Text(readable(address), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (address != null && canAnswer(address)) {
+            IconAction(R.drawable.ic_call, stringResource(R.string.call), {
+                // The phone app opens with the number in it, it doesn't call by itself
+                if (!app.open(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", address, null)))) messages.show(cantOpen)
+            })
+        }
+        MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
+            val id = "$thread"
+            listOfNotNull(
+                Choice(R.string.search) { open(Place.Find(thread)) },
+                (id in settings.pinned).let { on -> Choice(R.string.pin, on) { settings.pin(listOf(thread), !on) } },
+                (id in settings.muted).let { on -> Choice(R.string.mute, on) { settings.mute(listOf(thread), !on) } },
+                (id in settings.archived).let { on ->
+                    Choice(if (on) R.string.from_archive else R.string.to_archive) {
+                        settings.archive(listOf(thread), !on)
+                        if (!on) {
+                            messages.show(archived, { settings.archive(listOf(thread), false) })
+                            back()
+                        }
+                    }
+                },
+                if (address != null && canAnswer(address) && !app.contacts.isKnown(address)) Choice(R.string.add_contact) {
+                    val intent = Intent(Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE).putExtra(ContactsContract.Intents.Insert.PHONE, address)
+                    if (!app.open(intent)) messages.show(cantOpen)
+                } else null,
+                if (address != null) Choice(if (isBlocked) R.string.unblock else R.string.block) {
+                    if (access.needSmsApp()) block(address, !isBlocked, if (isBlocked) unblocked else blocked, withUndo = !isBlocked)
+                } else null,
+                Choice(R.string.delete, divider = true) {
+                    if (access.needSmsApp()) {
+                        messages.showRemoval(app, app.library.removeConversations(listOf(thread)), deleted)
+                        back()
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, message: Message, newer: Message?, older: Message?, isGroup: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val today = LocalDate.now()
+    val day = timeOf(message.date).toLocalDate()
+    val isFirstOfDay = older == null || timeOf(older.date).toLocalDate() != day
+    val hasSameSender = { other: Message -> other.isMine == message.isMine && other.address == message.address }
+    val isLast = newer == null || !hasSameSender(newer) || newer.date - message.date > TOGETHER || newer.state != message.state
+    var showsTime by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxWidth().padding(bottom = if (isLast) 12.dp else 4.dp)) {
+        if (isFirstOfDay) {
+            Caps(
+                dayName(day, today, stringResource(R.string.today), stringResource(R.string.yesterday)),
+                Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp, bottom = 12.dp).semantics { heading() },
+                MaterialTheme.typography.labelSmall, colors.onSurfaceVariant,
+            )
+        }
+        if (isGroup && !message.isMine && (older == null || isFirstOfDay || !hasSameSender(older))) {
+            Text(app.contacts.name(message.address), Modifier.padding(top = 4.dp, bottom = 2.dp), colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        Column(Modifier.fillMaxWidth(0.84f).align(if (message.isMine) Alignment.End else Alignment.Start), horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
+            Bubble(app, access, messages, message) { showsTime = !showsTime }
+            if (isLast || showsTime || message.state == State.FAILED || message.state == State.SENDING) StateRow(app, access, message)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message: Message, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    var showsMenu by remember { mutableStateOf(false) }
+    var showsDetails by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf<String?>(null) }
+    val deleted = stringResource(R.string.message_deleted)
+    val cantOpen = stringResource(R.string.cant_open)
+    val spoken = "${if (message.isMine) stringResource(R.string.you) else app.contacts.name(message.address)}, ${clock(message.date)}"
+    // The border tells whose it is, together with the side
+    val frame = if (message.isMine) Modifier.border(1.dp, colors.outline).padding(horizontal = 14.dp, vertical = 10.dp) else Modifier.padding(vertical = 4.dp)
+    Box {
+        Column(
+            Modifier
+                .combinedClickable(onLongClickLabel = stringResource(R.string.menu), onLongClick = { showsMenu = true }, onClick = onClick)
+                .semantics { stateDescription = spoken }
+                .then(frame),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            if (message.isWaiting) Text(stringResource(R.string.picture_waiting), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+            for (attachment in message.attachments) AttachmentView(app, attachment) { if (!it) messages.show(cantOpen) }
+            if (message.text.isNotEmpty()) {
+                Text(remember(message.text) { withLinks(message.text) { link = it } }, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+            } else if (message.attachments.isEmpty() && !message.isWaiting) {
+                Text(stringResource(R.string.picture_message), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        ChoiceMenu(showsMenu, { showsMenu = false }) {
+            val hasText = message.text.isNotEmpty()
+            listOfNotNull(
+                if (hasText) Choice(R.string.copy) { copy(app, message.text) } else null,
+                if (hasText) Choice(R.string.select_text) { selecting = true } else null,
+                if (hasText) Choice(R.string.share) {
+                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message.text)
+                    app.open(Intent.createChooser(intent, null))
+                } else null,
+                Choice(R.string.details) { showsDetails = true },
+                Choice(R.string.delete, divider = true) {
+                    if (access.needSmsApp()) messages.showRemoval(app, app.library.remove(setOf(message.key)), deleted)
+                },
+            )
+        }
+    }
+    link?.let { address ->
+        // Most fraud comes by SMS, so the whole address is shown before anything opens
+        ActionBox(stringResource(R.string.open_link), null, { link = null }, listOf(
+            Action(stringResource(R.string.copy)) {
+                copy(app, address)
+                link = null
+            },
+            Action(stringResource(R.string.open), strong = true) {
+                if (!app.open(Intent(Intent.ACTION_VIEW, Uri.parse(address)))) messages.show(cantOpen)
+                link = null
+            },
+        )) { Code(address) }
+    }
+    if (selecting) {
+        ActionBox(stringResource(R.string.message), null, { selecting = false }, listOf(Action(stringResource(R.string.close)) { selecting = false })) {
+            SelectionContainer { Text(message.text, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge) }
+        }
+    }
+    if (showsDetails) {
+        val sim = remember(message.key) { app.sender.sims().firstOrNull { it.id == message.sim } }
+        val lines = listOfNotNull(
+            if (message.address.isEmpty()) null else stringResource(if (message.isMine) R.string.to else R.string.from) to readable(message.address),
+            if (message.sent > 0) stringResource(R.string.sent) to fullTime(message.sent) else null,
+            if (!message.isMine) stringResource(R.string.received) to fullTime(message.date) else if (message.sent <= 0) stringResource(R.string.message) to fullTime(message.date) else null,
+            if (sim != null) stringResource(R.string.sim, sim.slot) to sim.name else null,
+            if (message.error != 0) stringResource(R.string.error_number) to "${message.error}" else null,
+        )
+        ActionBox(stringResource(R.string.details), null, { showsDetails = false }, listOf(Action(stringResource(R.string.close)) { showsDetails = false })) {
+            for ((what, text) in lines) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Caps(what, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text(text, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+private fun withLinks(text: String, onLink: (String) -> Unit) = buildAnnotatedString {
+    val look = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+    var at = 0
+    for (link in findLinks(text)) {
+        append(text.substring(at, link.range.first))
+        withLink(LinkAnnotation.Clickable("link", look) { onLink(link.address) }) { append(text.substring(link.range)) }
+        at = link.range.last + 1
+    }
+    append(text.substring(at))
+}
+
+@Composable
+private fun StateRow(app: MessagesApp, access: Access, message: Message) {
+    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    if (message.state != State.FAILED) {
+        val state = when (message.state) {
+            State.SENDING -> stringResource(R.string.sending)
+            State.SENT -> stringResource(R.string.sent)
+            State.DELIVERED -> stringResource(R.string.delivered)
+            else -> null
+        }
+        Caps(listOfNotNull(clock(message.date), state).joinToString(" · "), Modifier.padding(top = 4.dp), MaterialTheme.typography.labelSmall, colors.onSurfaceVariant)
+        return
+    }
+    val reason = when (message.error) {
+        SmsManager.RESULT_ERROR_RADIO_OFF -> stringResource(R.string.airplane_mode)
+        SmsManager.RESULT_ERROR_NO_SERVICE -> stringResource(R.string.no_signal)
+        else -> null
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Caps(listOfNotNull(stringResource(R.string.not_sent), reason).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = colors.error)
+        // A picture message of another app can't be sent from here
+        if (!message.key.isMms) {
+            Box(
+                Modifier.clickable(role = Role.Button) {
+                    if (access.needSmsApp()) scope.launch { io { app.sender.again(message, app.sender.simFor(message.thread)) } }
+                }.heightIn(min = 48.dp).padding(start = 14.dp),
+                Alignment.Center,
+            ) { Caps(stringResource(R.string.try_again), style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+}
+
+@Composable
+private fun GroupNote(app: MessagesApp, people: List<String>, onChoose: (String) -> Unit) {
+    var isChoosing by remember { mutableStateOf(false) }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Column(Modifier.page().padding(horizontal = SidePadding, vertical = 14.dp), Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.group_note), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        LineButton(stringResource(R.string.write_to_one), { isChoosing = true })
+    }
+    if (isChoosing) {
+        ActionBox(stringResource(R.string.write_to_one), null, { isChoosing = false }, listOf(Action(stringResource(R.string.cancel)) { isChoosing = false })) {
+            Column {
+                for (address in people.filter(::canAnswer)) {
+                    BoxRow(app.contacts.name(address), null) {
+                        isChoosing = false
+                        onChoose(address)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread: Long, address: String, given: String) {
+    val scope = rememberCoroutineScope()
+    var text by rememberSaveable { mutableStateOf(given) }
+    // Until the draft was read, an empty field doesn't mean that there is none
+    var isReady by rememberSaveable { mutableStateOf(false) }
+    var sims by remember { mutableStateOf(emptyList<Sim>()) }
+    var sim by rememberSaveable { mutableIntStateOf(-1) }
+    val sendFailed = stringResource(R.string.send_failed)
+
+    LaunchedEffect(thread) {
+        if (!isReady) {
+            val draft = io { app.store.draft(thread) }.orEmpty()
+            // What another app wants to be written comes after what was written already
+            if (text == given && draft != given) text = listOf(draft, given).filter { it.isNotEmpty() }.joinToString("\n")
+            isReady = true
+        }
+        sims = io { app.sender.sims() }.orEmpty()
+        if (sim == -1) sim = io { app.sender.simFor(thread) } ?: -1
+    }
+    val current by rememberUpdatedState(text)
+    val canSave by rememberUpdatedState(isReady && access.isSmsApp)
+    LifecycleResumeEffect(thread) {
+        onPauseOrDispose {
+            // Goes on although this page is closed
+            val draft = current
+            if (canSave) app.scope.launch { io { app.store.saveDraft(thread, address, draft) } }
+        }
+    }
+
+    WritingRow(text, { text = it }, sims, sim, { sim = it }) {
+        if (access.needSmsApp()) {
+            val message = text
+            // At once, so that a second press doesn't send it twice
+            text = ""
+            app.scope.launch {
+                if (io { app.sender.send(address, message, sim) } == null) {
+                    // Nothing was saved, so it goes back into the field
+                    text = if (text.isEmpty()) message else "$message\n$text"
+                    messages.show(sendFailed)
+                }
+                // Also when this page is closed by now
+                io { app.store.saveDraft(thread, address, text) }
+            }
+        }
+    }
+}
+
+@Composable
+fun WritingRow(text: String, onText: (String) -> Unit, sims: List<Sim>, sim: Int, onSim: (Int) -> Unit, onSend: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodyLarge
+    val label = stringResource(R.string.write_message)
+    // A long text costs as much as several messages
+    val count = remember(text) { if (text.isEmpty()) 0 else SmsMessage.calculateLength(text, false)[0] }
+    HorizontalDivider(color = colors.outlineVariant)
+    Row(Modifier.page().padding(start = SidePadding, end = 6.dp), verticalAlignment = Alignment.Bottom) {
+        BasicTextField(
+            text, onText,
+            Modifier.weight(1f).heightIn(min = 60.dp).padding(vertical = 18.dp).semantics { if (text.isEmpty()) contentDescription = label },
+            textStyle = style.copy(color = colors.onSurface),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            maxLines = 6,
+            cursorBrush = SolidColor(colors.onSurface),
+            decorationBox = { field ->
+                Box {
+                    if (text.isEmpty()) Text(label, color = colors.onSurfaceVariant, style = style)
+                    field()
+                }
+            },
+        )
+        Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.End) {
+            if (count > 1) {
+                Caps(pluralStringResource(R.plurals.sms_count, count, count), Modifier.padding(horizontal = 14.dp), MaterialTheme.typography.labelSmall, colors.onSurfaceVariant)
+            }
+            Row {
+                val chosen = sims.firstOrNull { it.id == sim }
+                if (sims.size > 1 && chosen != null) {
+                    val spoken = stringResource(R.string.sim_label, chosen.slot, chosen.name)
+                    Box(
+                        Modifier.clickable(role = Role.Button) { onSim(sims[(sims.indexOf(chosen) + 1) % sims.size].id) }
+                            .semantics(mergeDescendants = true) { contentDescription = spoken }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                        Alignment.Center,
+                    ) { Caps(stringResource(R.string.sim, chosen.slot), color = colors.onSurfaceVariant) }
+                }
+                if (text.isNotBlank()) {
+                    Box(Modifier.clickable(role = Role.Button, onClick = onSend).heightIn(min = 48.dp).padding(horizontal = 14.dp), Alignment.Center) {
+                        Caps(stringResource(R.string.send))
+                    }
+                }
+            }
+        }
+    }
+}

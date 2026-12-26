@@ -1,0 +1,242 @@
+package messages.app
+
+import android.Manifest.permission.READ_SMS
+import android.app.Activity
+import android.net.Uri
+import android.os.Looper
+import android.provider.Telephony.Sms
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import messages.app.data.Key
+import messages.app.data.MMS_WAITING
+import messages.app.data.Outcome
+import messages.app.data.State
+import messages.app.data.parseNotice
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+private const val ANNA = "+358401111111"
+private const val BEN = "+358402222222"
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class StoreTest {
+    private lateinit var app: MessagesApp
+    private val now = System.currentTimeMillis()
+
+    @Before
+    fun start() {
+        FakeTelephony.install()
+        app = ApplicationProvider.getApplicationContext()
+        shadowOf(app).grantPermissions(READ_SMS)
+    }
+
+    private fun waitFor(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            assertTrue("Took too long", System.currentTimeMillis() < end)
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun `conversations with unread, drafts and failed ones`() {
+        FakeTelephony.sms(ANNA, "Old", now - 9000)
+        FakeTelephony.sms(ANNA, "New", now - 5000, read = false)
+        FakeTelephony.sms(BEN, "Lost", now - 3000, Sms.MESSAGE_TYPE_FAILED)
+        FakeTelephony.sms("Posti", "Unfinished", now, Sms.MESSAGE_TYPE_DRAFT)
+        val (draft, ben, anna) = app.store.conversations()
+        assertEquals("Unfinished", draft.draft)
+        assertTrue(ben.isFailed)
+        assertEquals(listOf(ANNA), anna.addresses)
+        assertEquals("New", anna.text)
+        assertEquals(1, anna.unread)
+        assertFalse(anna.isFailed)
+        app.store.markRead(anna.id)
+        assertEquals(0, app.store.conversations().last().unread)
+    }
+
+    @Test
+    fun `sms and mms are in one row, page by page`() {
+        for (i in 0 until 5) FakeTelephony.sms(ANNA, "Text $i", now - 60_000 * i)
+        FakeTelephony.mms(listOf(ANNA), ANNA, "Picture words", now - 90_000)
+        val thread = FakeTelephony.threadOf(listOf(ANNA))
+        val all = app.store.messages(thread, 10, isGroup = false)
+        assertEquals(listOf("Text 0", "Text 1", "Picture words", "Text 2", "Text 3", "Text 4"), all.messages.map { it.text })
+        assertFalse(all.hasMore)
+        val some = app.store.messages(thread, 3, isGroup = false)
+        assertEquals(3, some.messages.size)
+        assertTrue(some.hasMore)
+    }
+
+    @Test
+    fun `search takes signs as they are and knows large umlauts`() {
+        FakeTelephony.sms(ANNA, "Äiti soitti", now - 3000)
+        FakeTelephony.sms(ANNA, "100% sure", now - 2000)
+        FakeTelephony.sms(ANNA, "1000 times", now - 1000)
+        FakeTelephony.mms(listOf(BEN), BEN, "It is äiti", now)
+        assertEquals(setOf("Äiti soitti", "It is äiti"), app.store.find("äiti", null).map { it.message.text }.toSet())
+        assertEquals(listOf("100% sure"), app.store.find("100%", null).map { it.message.text })
+        assertTrue(app.store.find("äiti", FakeTelephony.threadOf(listOf(BEN))).single().message.key.isMms)
+    }
+
+    @Test
+    fun `what arrives after deleting stays`() {
+        FakeTelephony.sms(ANNA, "One", now - 2000)
+        FakeTelephony.sms(ANNA, "Two", now - 1000)
+        val thread = FakeTelephony.threadOf(listOf(ANNA))
+        val late = FakeTelephony.sms(ANNA, "Late", now + 5000, read = false)
+        val keys = app.store.keysOf(listOf(thread), now)
+        assertEquals(2, keys.size)
+        app.store.delete(keys)
+        assertEquals(1, FakeTelephony.count("sms"))
+        assertNotNull(app.store.sms(late))
+        assertFalse(app.store.isEmpty(thread))
+    }
+
+    @Test
+    fun `undo keeps the messages, finish deletes them and forgets the marks`() {
+        FakeTelephony.sms(ANNA, "One", now)
+        val thread = FakeTelephony.threadOf(listOf(ANNA))
+        app.settings.pin(listOf(thread), true)
+        app.library.refresh()
+        waitFor { app.library.conversations(false)?.size == 1 }
+
+        val first = app.library.removeConversations(listOf(thread))
+        assertEquals(0, app.library.conversations(false)?.size)
+        app.library.undo(first)
+        app.library.finish(first)
+        assertEquals(1, app.library.conversations(false)?.size)
+        assertEquals(1, FakeTelephony.count("sms"))
+
+        app.library.finish(app.library.removeConversations(listOf(thread)))
+        waitFor { FakeTelephony.count("sms") == 0 && app.settings.pinned.isEmpty() }
+        waitFor { app.library.all?.isEmpty() == true }
+    }
+
+    @Test
+    fun `drafts are changed, not collected`() {
+        val thread = FakeTelephony.threadOf(listOf(ANNA))
+        app.store.saveDraft(thread, ANNA, "One")
+        app.store.saveDraft(thread, ANNA, "Two")
+        assertEquals("Two", app.store.draft(thread))
+        assertEquals(1, FakeTelephony.count("sms"))
+        app.store.saveDraft(thread, ANNA, " ")
+        assertEquals(0, FakeTelephony.count("sms"))
+    }
+
+    @Test
+    fun `a message is saved before it is sent, and each part counts`() {
+        val uri = app.sender.send(ANNA, "Hello", -1)!!
+        val id = uri.lastPathSegment!!.toLong()
+        assertEquals(State.SENDING, app.store.sms(id)!!.state)
+        app.sender.sent(uri, Activity.RESULT_OK, isLast = false)
+        assertEquals(State.SENDING, app.store.sms(id)!!.state)
+        app.sender.sent(uri, Activity.RESULT_OK, isLast = true)
+        assertEquals(State.SENT, app.store.sms(id)!!.state)
+        app.sender.delivered(uri, Sms.STATUS_COMPLETE)
+        assertEquals(State.DELIVERED, app.store.sms(id)!!.state)
+    }
+
+    @Test
+    fun `one failed part fails the message, whatever comes after`() {
+        val uri = app.sender.send(ANNA, "Hello", -1)!!
+        val id = uri.lastPathSegment!!.toLong()
+        assertTrue(app.sender.sent(uri, 4, isLast = false))
+        assertFalse(app.sender.sent(uri, 4, isLast = false))
+        app.sender.sent(uri, Activity.RESULT_OK, isLast = true)
+        val message = app.store.sms(id)!!
+        assertEquals(State.FAILED, message.state)
+        assertEquals(4, message.error)
+        app.sender.again(message, -1)
+        assertEquals(State.SENDING, app.store.sms(id)!!.state)
+    }
+
+    @Test
+    fun `a message the phone forgot counts as not sent, unless it was`() {
+        val id = FakeTelephony.sms(ANNA, "Old", now - 3_600_000, Sms.MESSAGE_TYPE_OUTBOX)
+        val fresh = FakeTelephony.sms(ANNA, "Fresh", now, Sms.MESSAGE_TYPE_OUTBOX)
+        app.sender.findStale()
+        assertEquals(State.FAILED, app.store.sms(id)!!.state)
+        assertEquals(State.SENDING, app.store.sms(fresh)!!.state)
+        app.sender.sent(Uri.parse("content://sms/$id"), Activity.RESULT_OK, isLast = true)
+        assertEquals(State.SENT, app.store.sms(id)!!.state)
+    }
+
+    @Test
+    fun `the same notice twice is one message`() {
+        val data = byteArrayOf(0x8C.toByte(), 0x82.toByte(), 0x98.toByte()) + "T1".toByteArray() + byteArrayOf(0, 0x83.toByte()) + "http://x/1".toByteArray() + 0
+        val notice = parseNotice(data)!!
+        assertNotNull(app.store.saveWaiting(notice, -1, now))
+        assertNull(app.store.saveWaiting(notice, -1, now))
+        assertEquals("$MMS_WAITING", FakeTelephony.column("pdu", 1, "m_type"))
+        assertTrue(app.store.messages(app.store.threadOfMms(1)!!, 10, false).messages.single().isWaiting)
+    }
+
+    private fun run(work: () -> Unit): Outcome {
+        work()
+        waitFor { app.backup.outcome != null }
+        return app.backup.outcome!!.also { app.backup.outcome = null }
+    }
+
+    @Test
+    fun `export and import give the same messages back, once`() {
+        FakeTelephony.sms(ANNA, "Line 1\nLine 2 \"quoted\" \\ 😀", now - 5000)
+        FakeTelephony.sms(BEN, "Sent", now - 4000, Sms.MESSAGE_TYPE_SENT)
+        val picture = FakeTelephony.mms(listOf(ANNA), ANNA, "With words", now - 3000)
+        val part = app.contentResolver.insert(Uri.parse("content://mms/$picture/part"), android.content.ContentValues().apply { put("ct", "image/png") })!!
+        app.contentResolver.openOutputStream(part)!!.use { it.write(byteArrayOf(1, 2, 3)) }
+        val before = app.store.conversations().associate { it.addresses to app.store.messages(it.id, 10, false).messages.map { m -> Triple(m.text, m.date, m.state) } }
+
+        val file = Uri.fromFile(File(app.cacheDir, "backup.json").apply { createNewFile() })
+        assertEquals(Outcome(false, 3), run { app.backup.save(file) })
+        assertEquals(Outcome(true, 0, known = 3), run { app.backup.load(file) })
+
+        for (table in listOf("sms", "pdu", "part", "addr")) FakeTelephony.db.delete(table, null, null)
+        assertEquals(Outcome(true, 3), run { app.backup.load(file) })
+        assertEquals(before, app.store.conversations().associate { it.addresses to app.store.messages(it.id, 10, false).messages.map { m -> Triple(m.text, m.date, m.state) } })
+        val image = app.store.messages(FakeTelephony.threadOf(listOf(ANNA)), 10, false).messages.first { it.key.isMms }.attachments.single()
+        assertEquals(listOf<Byte>(1, 2, 3), app.contentResolver.openInputStream(image.uri)!!.use { it.readBytes() }.toList())
+    }
+
+    @Test
+    fun `the XML of other apps, and files that are none`() {
+        val file = File(app.cacheDir, "backup.xml")
+        file.writeText(
+            """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+            <smses count="2">
+              <sms protocol="0" address="$ANNA" date="1700000000000" type="1" subject="null" body="Hi &amp; bye" service_center="null" read="1" status="-1" locked="0" date_sent="1699999999000" />
+              <sms address="$ANNA" type="1" body="No date" />
+              <mms date="1700000000000"><parts><part ct="text/plain" text="x" /></parts></mms>
+            </smses>""",
+        )
+        assertEquals(Outcome(true, 1, skipped = 1, failed = 1), run { app.backup.load(Uri.fromFile(file)) })
+        assertEquals("Hi & bye", app.store.sms(1)!!.text)
+        file.writeText("hello")
+        assertTrue(run { app.backup.load(Uri.fromFile(file)) }.isBroken)
+        file.writeText("[{\"backupType\":\"sms\",")
+        assertTrue(run { app.backup.load(Uri.fromFile(file)) }.isBroken)
+    }
+
+    @Test
+    fun `many messages`() {
+        FakeTelephony.db.beginTransaction()
+        for (i in 0 until 50_000) FakeTelephony.db.execSQL("INSERT INTO sms (thread_id, address, body, date, type, read) VALUES (1, '$ANNA', 'Text $i', ${now - i * 1000L}, 1, 1)")
+        FakeTelephony.db.setTransactionSuccessful()
+        FakeTelephony.db.endTransaction()
+        val begin = System.nanoTime()
+        assertEquals(200, app.store.messages(1, 200, false).messages.size)
+        assertTrue("Reading one page must not depend on how many there are", System.nanoTime() - begin < 2_000_000_000)
+        assertEquals(Key(false, 1), app.store.messages(1, 1, false).messages.single().key)
+    }
+}
