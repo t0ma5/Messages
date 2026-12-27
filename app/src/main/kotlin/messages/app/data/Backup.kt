@@ -8,7 +8,6 @@ import android.net.Uri
 import android.provider.Telephony.Mms
 import android.provider.Telephony.Sms
 import android.telephony.PhoneNumberUtils
-import android.telephony.SubscriptionManager
 import android.util.Base64
 import android.util.JsonReader
 import android.util.JsonToken
@@ -129,9 +128,9 @@ private val partColumns = arrayOf(
 private const val WHOLE_MMS = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_RECEIVED)"
 
 // Android keeps these as text, everything else as a file. A contact card ("text/x-vcard") is a file too.
-private fun isText(type: String) = type.lowercase() in setOf("text/plain", "text/html", "application/smil")
+internal fun isText(type: String) = type.lowercase() in setOf("text/plain", "text/html", "application/smil")
 
-private class Exporter(context: Context, private val onCount: (Int, Float) -> Unit) {
+internal class Exporter(context: Context, private val onCount: (Int, Float) -> Unit = { _, _ -> }) {
     private val resolver = context.contentResolver
     private var total = 0
     var done = 0
@@ -254,14 +253,13 @@ private data class SmsMark(val date: Long, val type: Int, val address: String, v
 private data class MmsMark(val date: Long, val box: Int, val sender: String, val text: Int, val files: Int)
 
 // "+358 40 1234567" and "0401234567" are the same person
-private fun tail(address: String): String {
+internal fun tail(address: String): String {
     val number = PhoneNumberUtils.stripSeparators(address)
     return if (canAnswer(address) && number.length >= 9) number.takeLast(9) else address.trim().lowercase()
 }
 
 private class Importer(context: Context, private val store: Store, private val sender: Sender, private val onCount: (Int, Float) -> Unit) {
     private val resolver = context.contentResolver
-    private val subscriptions = context.getSystemService(SubscriptionManager::class.java)
     private val threads = HashMap<Set<String>, Long>()
     private val knownSms = HashSet<SmsMark>()
     private val knownMms = HashSet<MmsMark>()
@@ -493,15 +491,7 @@ private class Importer(context: Context, private val store: Store, private val s
         return people.toSet().ifEmpty { setOf(UNKNOWN_SENDER) }
     }
 
-    // Often empty: many SIM cards don't know their own number
-    @Suppress("DEPRECATION")
-    private val own: List<String> by lazy {
-        try {
-            sender.sims().mapNotNull { sim -> subscriptions?.getActiveSubscriptionInfo(sim.id)?.number?.ifBlank { null } }
-        } catch (_: SecurityException) {
-            emptyList()
-        }
-    }
+    private val own by lazy { sender.ownNumbers() }
 
     // How far the file was read
     private inner class Counting(stream: InputStream) : FilterInputStream(stream) {

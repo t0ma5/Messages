@@ -27,6 +27,9 @@ class Removal(val threads: Map<Long, Long>) {
     internal var search: Job? = null
 }
 
+// Where a conversation is shown
+enum class Shelf { LIST, ARCHIVE, STRANGERS }
+
 // The list of conversations, read again when anything in Android's store changes. All of it on the main thread.
 class Library(private val context: Context, private val scope: CoroutineScope, private val store: Store, private val contacts: Contacts, private val settings: Settings) {
     // null = not read yet
@@ -76,7 +79,7 @@ class Library(private val context: Context, private val scope: CoroutineScope, p
         // An open conversation doesn't wait for the whole list
         version++
         val read = try {
-            withContext(Dispatchers.IO) { store.conversations() }
+            settings.separatesStrangers.let { on -> withContext(Dispatchers.IO) { store.conversations(on) } }
         } catch (e: RuntimeException) {
             // Access can be taken away at any moment. What was read before stays on the screen.
             Log.e("Messages", "The list could not be read", e)
@@ -87,17 +90,30 @@ class Library(private val context: Context, private val scope: CoroutineScope, p
     }
 
     // Without what was just deleted, pinned ones first
-    fun conversations(isArchive: Boolean): List<Conversation>? {
+    fun conversations(shelf: Shelf): List<Conversation>? {
         val pinned = settings.pinned
-        val archived = settings.archived
         return all
-            ?.filter { (it.id.toString() in archived) == isArchive && !isHidden(it) }
+            ?.filter { shelfOf(it) == shelf && !isHidden(it) }
             ?.sortedByDescending { it.id.toString() in pinned }
     }
+
+    fun shelfOf(conversation: Conversation): Shelf = when {
+        conversation.id.toString() in settings.archived -> Shelf.ARCHIVE
+        isStranger(conversation) -> Shelf.STRANGERS
+        else -> Shelf.LIST
+    }
+
+    // Nobody in it is in the contacts, and nothing was ever written to them
+    private fun isStranger(conversation: Conversation) =
+        settings.separatesStrangers && !conversation.isAnswered && conversation.draft == null && conversation.id.toString() !in settings.trusted &&
+            conversation.addresses.all(contacts::isStranger)
 
     private fun isHidden(conversation: Conversation) = removals.any { removal -> removal.threads[conversation.id]?.let { conversation.date <= it } == true }
 
     fun isHidden(message: Message) = removals.any { message.key in it.keys }
+
+    // Also when its whole conversation was deleted just now
+    fun isHidden(key: Key, thread: Long) = removals.any { key in it.keys || thread in it.threads }
 
     // Gone from the screen at once. "finish" deletes it, "undo" brings it back.
     fun remove(keys: Set<Key>): Removal = Removal(emptyMap()).also {
@@ -144,6 +160,13 @@ class Library(private val context: Context, private val scope: CoroutineScope, p
                 removals -= removal
             }
         }
+    }
+
+    suspend fun markUnread(thread: Long): Boolean = try {
+        withContext(Dispatchers.IO) { store.markUnread(thread) }
+    } catch (e: RuntimeException) {
+        Log.e("Messages", "Could not mark as unread", e)
+        false
     }
 
     fun markRead(threads: Collection<Long>) {

@@ -22,17 +22,22 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -202,6 +207,61 @@ private fun WithSteps(steps: List<Action>, words: @Composable () -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             steps.forEachIndexed { i, step -> LineButton(step.text, step.onClick, strong = i == 0) }
         }
+    }
+}
+
+// Swiped far enough to one side, something happens. The word beside the row tells what, and gets bright once it is far enough.
+// Only the way counts, not the speed: a quick flick while scrolling does nothing.
+// onLeft: the row goes away, so it must offer "Undo". It returns false if nothing came of it. onRight: the row comes back.
+// Those who can't swipe need the same as customActions or in a menu.
+@Composable
+fun SwipeRow(enabled: Boolean, leftWord: String, onLeft: () -> Boolean, rightWord: String, onRight: () -> Unit, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(0f) }
+    var width by remember { mutableIntStateOf(1) }
+    val left by rememberUpdatedState(onLeft)
+    val right by rememberUpdatedState(onRight)
+    val canSwipe by rememberUpdatedState(enabled)
+    // -1: to the left, 1: to the right
+    val side by remember { derivedStateOf { sign(offset.value).toInt() } }
+    val isFar by remember { derivedStateOf { abs(offset.value) >= width * 0.4f } }
+    Box(Modifier.fillMaxWidth()) {
+        if (side != 0) {
+            Box(Modifier.matchParentSize().padding(horizontal = SidePadding).clearAndSetSemantics {}, if (side < 0) Alignment.CenterEnd else Alignment.CenterStart) {
+                Caps(if (side < 0) leftWord else rightWord, color = if (isFar) colors.onSurface else colors.onSurfaceVariant)
+            }
+        }
+        Box(
+            Modifier
+                .onSizeChanged { width = it.width.coerceAtLeast(1) }
+                .pointerInput(Unit) {
+                    val back: () -> Unit = { scope.launch { offset.animateTo(0f) } }
+                    detectHorizontalDragGestures(
+                        onDragCancel = back,
+                        onDragEnd = {
+                            when {
+                                abs(offset.value) < width * 0.4f -> back()
+                                offset.value > 0 -> {
+                                    right()
+                                    back()
+                                }
+                                else -> scope.launch {
+                                    offset.animateTo(-width.toFloat(), tween(120))
+                                    if (left()) offset.snapTo(0f) else offset.animateTo(0f)
+                                }
+                            }
+                        },
+                    ) { change, amount ->
+                        if (canSwipe) {
+                            change.consume()
+                            scope.launch { offset.snapTo((offset.value + amount).coerceIn(-width.toFloat(), width.toFloat())) }
+                        }
+                    }
+                }
+                .graphicsLayer { translationX = offset.value }
+                .background(colors.background),
+        ) { content() }
     }
 }
 

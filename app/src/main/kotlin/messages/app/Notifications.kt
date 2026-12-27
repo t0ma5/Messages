@@ -19,6 +19,7 @@ import messages.app.data.Message
 import messages.app.data.canAnswer
 import messages.app.data.findCode
 import messages.app.data.readable
+import messages.app.ui.plain
 
 private const val MESSAGES = "messages"
 private const val PROBLEMS = "problems"
@@ -67,9 +68,9 @@ class Notifications(private val app: MessagesApp) {
     }
 
     private fun shown(message: Message) = when {
-        message.isWaiting -> listOf(app.getString(R.string.picture_waiting), message.text).filter { it.isNotEmpty() }.joinToString(": ")
+        message.isWaiting -> listOf(app.getString(if (message.isGone) R.string.picture_gone else R.string.picture_waiting), message.text).filter { it.isNotEmpty() }.joinToString(": ")
         message.text.isEmpty() -> app.getString(R.string.picture_message)
-        else -> message.text
+        else -> app.resources.plain(message.text)
     }
 
     fun notSent(message: Message) {

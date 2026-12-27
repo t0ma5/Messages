@@ -8,6 +8,7 @@ import android.telecom.TelecomManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,8 +23,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.content.ActivityNotFoundException
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 import messages.app.MessagesApp
 import messages.app.R
+import messages.app.data.BackupResult
 
 private const val REPOSITORY = "https://github.com/t0ma5/Messages"
 
@@ -35,6 +38,13 @@ fun SettingsPage(app: MessagesApp, access: Access, messages: Messages, openLicen
     // Android asks where, so the app needs no access to files
     val save = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri -> uri?.let(app.backup::save) }
     val load = rememberLauncherForActivityResult(OpenDocument()) { uri -> uri?.let(app.backup::load) }
+
+    val folders = rememberLauncherForActivityResult(OpenDocumentTree()) { folder ->
+        if (folder != null) {
+            app.autoBackup.turnOn(folder)
+            backUp(app, messages, always = false)
+        }
+    }
 
     fun open(intent: Intent) {
         if (!app.open(intent)) messages.show(cantOpen)
@@ -60,6 +70,13 @@ fun SettingsPage(app: MessagesApp, access: Access, messages: Messages, openLicen
             Press(stringResource(R.string.notifications), stringResource(R.string.notifications_note)) {
                 open(Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SystemSettings.EXTRA_APP_PACKAGE, app.packageName))
             }
+            Setting(R.string.wait_to_send, R.string.wait_note, settings.waitsToSend) { settings.waitsToSend = it }
+            Setting(R.string.separate_strangers, R.string.strangers_note, settings.separatesStrangers) {
+                settings.separatesStrangers = it
+                // Only now it matters who was answered
+                app.library.refresh()
+                if (it && !access.canReadContacts) access.askContacts()
+            }
             Setting(R.string.delivery_reports, R.string.delivery_note, settings.deliveryReports) { settings.deliveryReports = it }
             Press(stringResource(R.string.blocked_numbers), stringResource(R.string.blocked_note)) {
                 val intent = app.getSystemService(TelecomManager::class.java)?.createManageBlockedNumbersIntent()
@@ -68,6 +85,23 @@ fun SettingsPage(app: MessagesApp, access: Access, messages: Messages, openLicen
 
             Group(R.string.look)
             Setting(R.string.light_theme, null, settings.light) { settings.light = it }
+
+            Group(R.string.backup)
+            if (settings.backupFolder.isEmpty()) {
+                Press(stringResource(R.string.backup_on), stringResource(R.string.backup_on_note)) {
+                    if (access.canRead) choose { folders.launch(null) } else access.needSmsApp()
+                }
+            } else {
+                Press(stringResource(R.string.backup_folder), app.autoBackup.folderName()) { choose { folders.launch(null) } }
+                val last = settings.backupTime
+                val state = when {
+                    settings.backupFailed -> stringResource(R.string.backup_failed)
+                    last == 0L -> stringResource(R.string.backup_never)
+                    else -> stringResource(R.string.backup_last, fullTime(last))
+                }
+                Press(stringResource(R.string.backup_now), state) { backUp(app, messages, always = true) }
+                Press(stringResource(R.string.backup_off), stringResource(R.string.backup_off_note)) { app.autoBackup.turnOff() }
+            }
 
             Group(R.string.files)
             Press(stringResource(R.string.export_messages), stringResource(R.string.export_note)) {
@@ -94,6 +128,18 @@ fun SettingsPage(app: MessagesApp, access: Access, messages: Messages, openLicen
                 openPage(REPOSITORY)
             }
         }
+    }
+}
+
+private fun backUp(app: MessagesApp, messages: Messages, always: Boolean) {
+    app.scope.launch {
+        val text = when (app.autoBackup.run(always)) {
+            BackupResult.DONE -> R.string.backup_done
+            BackupResult.EMPTY -> R.string.no_messages
+            BackupResult.BUSY -> R.string.backup_busy
+            BackupResult.FAILED -> R.string.backup_failed
+        }
+        messages.show(app.getString(text))
     }
 }
 

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -14,6 +15,7 @@ import android.provider.Telephony.Sms
 import android.telephony.PhoneNumberUtils
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.content.contentValuesOf
 import messages.app.DeliveredReceiver
@@ -47,6 +49,18 @@ class Sender(private val context: Context, private val store: Store, private val
         }
     }
 
+    // Often empty: many SIM cards don't know their own number
+    @SuppressLint("MissingPermission", "HardwareIds")
+    @Suppress("DEPRECATION")
+    fun ownNumbers(): List<String> = try {
+        val subscriptions = context.getSystemService(SubscriptionManager::class.java)
+        val phone = context.getSystemService(TelephonyManager::class.java)
+        sims().flatMap { sim -> listOf(subscriptions?.getActiveSubscriptionInfo(sim.id)?.number, phone?.createForSubscriptionId(sim.id)?.line1Number) }
+            .filterNot { it.isNullOrBlank() }.filterNotNull().distinct()
+    } catch (_: RuntimeException) {
+        emptyList()
+    }
+
     // The one that was used last with these people, if it is still in the phone
     fun simFor(thread: Long): Int {
         val sims = sims().map { it.id }
@@ -62,18 +76,48 @@ class Sender(private val context: Context, private val store: Store, private val
     // null: Android didn't let the message be saved, so it was not sent either
     fun send(address: String, text: String, sim: Int): Handed? {
         val now = System.currentTimeMillis()
+        val uri = save(address, text, sim, now, Sms.MESSAGE_TYPE_OUTBOX) ?: return null
+        return Handed(uri, handOver(uri, address, text, sim, now))
+    }
+
+    // Saved, but it only goes out with "release". Until then "takeBack" can stop it.
+    fun queue(address: String, text: String, sim: Int): Uri? = save(address, text, sim, System.currentTimeMillis(), Sms.MESSAGE_TYPE_QUEUED)
+
+    // null if there is nothing to send any more
+    fun release(uri: Uri): Handed? {
+        val now = System.currentTimeMillis()
+        if (!move(uri, Sms.MESSAGE_TYPE_QUEUED, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_OUTBOX, Sms.DATE to now))) return null
+        val message = uri.lastPathSegment?.toLongOrNull()?.let(store::sms) ?: return null
+        return Handed(uri, handOver(uri, message.address, message.text, message.sim, now))
+    }
+
+    // false: too late, it is on its way. As a draft first: deleting takes no conditions, and could hit one that just went out.
+    fun takeBack(uri: Uri): Boolean {
+        if (!move(uri, Sms.MESSAGE_TYPE_QUEUED, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_DRAFT))) return false
+        uri.lastPathSegment?.toLongOrNull()?.let { store.delete(listOf(Key(false, it))) }
+        return true
+    }
+
+    // Deleted while it was waiting. If that is undone, it is there as "Not sent".
+    fun giveUp(uri: Uri) {
+        move(uri, Sms.MESSAGE_TYPE_QUEUED, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_FAILED))
+    }
+
+    // Only one can win: Android changes the row for whoever comes first
+    private fun move(uri: Uri, from: Int, values: ContentValues) = resolver.update(uri, values, "${Sms.TYPE} = $from", null) == 1
+
+    private fun save(address: String, text: String, sim: Int, now: Long, type: Int): Uri? {
         val values = contentValuesOf(
             Sms.ADDRESS to address,
             Sms.BODY to text,
             Sms.DATE to now,
             Sms.READ to 1,
             Sms.SEEN to 1,
-            Sms.TYPE to Sms.MESSAGE_TYPE_OUTBOX,
+            Sms.TYPE to type,
             Sms.THREAD_ID to store.threadOf(listOf(address)),
             Sms.SUBSCRIPTION_ID to sim,
         )
-        val uri = store.insert(Sms.CONTENT_URI, values)?.lastPathSegment?.toLongOrNull()?.let { ContentUris.withAppendedId(Sms.CONTENT_URI, it) } ?: return null
-        return Handed(uri, handOver(uri, address, text, sim, now))
+        return store.insert(Sms.CONTENT_URI, values)?.lastPathSegment?.toLongOrNull()?.let { ContentUris.withAppendedId(Sms.CONTENT_URI, it) }
     }
 
     // Only a message that failed, and only once, however often it is pressed
@@ -120,7 +164,7 @@ class Sender(private val context: Context, private val store: Store, private val
     }
 
     @Suppress("DEPRECATION")
-    private fun manager(sim: Int): SmsManager {
+    fun manager(sim: Int): SmsManager {
         val isKnown = SubscriptionManager.isValidSubscriptionId(sim)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return if (isKnown) SmsManager.getSmsManagerForSubscriptionId(sim) else SmsManager.getDefault()
         val manager = context.getSystemService(SmsManager::class.java)
@@ -149,7 +193,9 @@ class Sender(private val context: Context, private val store: Store, private val
     }
 
     // The phone stopped before it knew whether a message went out. It is never sent again by itself: it could arrive twice.
-    fun findStale() {
+    // started: when this app did. What was waiting to go out before that has nobody left who sends it.
+    fun findStale(started: Long = 0) {
+        resolver.update(Sms.CONTENT_URI, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_FAILED), "${Sms.TYPE} = ${Sms.MESSAGE_TYPE_QUEUED} AND ${Sms.DATE} < $started", null)
         resolver.update(
             Sms.CONTENT_URI, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_FAILED),
             "${Sms.TYPE} IN (${Sms.MESSAGE_TYPE_OUTBOX}, ${Sms.MESSAGE_TYPE_QUEUED}) AND ${Sms.DATE} < ${System.currentTimeMillis() - STALE}", null,

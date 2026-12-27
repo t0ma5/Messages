@@ -78,7 +78,12 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
         } else if (asked.isNotEmpty()) {
             LazyColumn(Modifier.page(), contentPadding = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues()) {
                 items(conversations, { "name ${it.id}" }) { conversation ->
-                    ListRow(app.contacts.name(conversation.addresses), { open(Place.Chat(conversation.id)) })
+                    Column(Modifier.fillMaxWidth()) {
+                        HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(Modifier.clickable { open(Place.Chat(conversation.id)) }.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp)) {
+                            Name(app.contacts.name(conversation.addresses), asked, mark, 2)
+                        }
+                    }
                 }
                 items(messages.orEmpty(), { "${it.message.key.isMms} ${it.message.key.id}" }) { one ->
                     val message = one.message
@@ -89,9 +94,9 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
                             Arrangement.spacedBy(14.dp),
                         ) {
                             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                                Text(app.contacts.name(one.addresses), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Name(app.contacts.name(one.addresses), asked, mark, 1)
                                 Text(
-                                    remember(message.text, asked, mark) { marked(message.text, asked, mark) },
+                                    remember(message.text, asked, mark) { marked(around(message.text, asked), asked, mark) },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -107,20 +112,33 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
     }
 }
 
-// The part of the text around the first place, with all places marked
-private fun marked(text: String, words: String, look: SpanStyle): AnnotatedString {
+// Names are bright already, so the rest of one with something found in it turns quiet
+@Composable
+private fun Name(name: String, words: String, look: SpanStyle, lines: Int) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        remember(name, words, look) { marked(name, words, look) },
+        color = if (name.contains(words, ignoreCase = true)) colors.onSurfaceVariant else colors.onSurface,
+        maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
+    )
+}
+
+// The part of the text around the first place
+private fun around(text: String, words: String): String {
     val line = text.replace('\n', ' ')
     val first = line.indexOf(words, ignoreCase = true)
-    val shown = if (first > 40) "…" + line.substring(first - 30) else line
-    return buildAnnotatedString {
-        var at = 0
-        while (true) {
-            val next = shown.indexOf(words, at, ignoreCase = true)
-            if (next < 0) break
-            append(shown.substring(at, next))
-            withStyle(look) { append(shown.substring(next, next + words.length)) }
-            at = next + words.length
-        }
-        append(shown.substring(at))
+    return if (first > 40) "…" + line.substring(first - 30) else line
+}
+
+// All places in it marked
+private fun marked(text: String, words: String, look: SpanStyle): AnnotatedString = buildAnnotatedString {
+    var at = 0
+    while (true) {
+        val next = text.indexOf(words, at, ignoreCase = true)
+        if (next < 0) break
+        append(text.substring(at, next))
+        withStyle(look) { append(text.substring(next, next + words.length)) }
+        at = next + words.length
     }
+    append(text.substring(at))
 }

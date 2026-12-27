@@ -19,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -47,15 +46,39 @@ private const val UNDO_TIME = 5_000L
 class Messages(private val scope: CoroutineScope, val host: SnackbarHostState, private val undoLabel: String, private val accessibility: AccessibilityManager?) {
     private var job: Job? = null
 
+    // What "Undo" does right now
+    private var pending: (() -> Unit)? = null
+
+    // Nobody can see a message then, or press "Undo"
+    var isLeft = false
+
     // When what "Undo" would bring back is gone for good
     fun clear() {
         job?.cancel()
     }
 
+    // At once when it is pressed: a moment later the time could be over, and both would happen
+    fun undo() {
+        val press = pending
+        pending = null
+        press?.invoke()
+    }
+
     // done: when "Undo" can't be pressed any more, for whatever reason: time, another message, or the app was left
     fun show(text: String, undo: (() -> Unit)? = null, done: () -> Unit = {}) {
         job?.cancel()
+        if (isLeft && undo != null) {
+            done()
+            return
+        }
         var isUndone = false
+        val press: (() -> Unit)? = if (undo == null) null else {
+            {
+                isUndone = true
+                undo.invoke()
+            }
+        }
+        pending = press
         val shown = scope.launch {
             if (undo == null) {
                 host.showSnackbar(text)
@@ -63,15 +86,14 @@ class Messages(private val scope: CoroutineScope, val host: SnackbarHostState, p
             }
             // Android gives more time to those who asked for it in its settings
             val time = accessibility?.calculateRecommendedTimeoutMillis(UNDO_TIME, containsText = true, containsControls = true) ?: UNDO_TIME
-            val result = withTimeoutOrNull(time) { host.showSnackbar(text, undoLabel, duration = SnackbarDuration.Indefinite) }
-            if (result == SnackbarResult.ActionPerformed) {
-                isUndone = true
-                undo()
-            }
+            withTimeoutOrNull(time) { host.showSnackbar(text, undoLabel, duration = SnackbarDuration.Indefinite) }
         }
         job = shown
         // Not at the end of the block above: that never runs if it was cancelled before it began
-        shown.invokeOnCompletion { if (!isUndone) done() }
+        shown.invokeOnCompletion {
+            if (pending === press) pending = null
+            if (!isUndone) done()
+        }
     }
 }
 
@@ -119,4 +141,9 @@ fun JobRow(text: String, done: Int, total: Int, cancel: String, onCancel: () -> 
 // Last in the Box around all pages, with Modifier.align(Alignment.BottomCenter)
 @Composable
 fun MessageBar(messages: Messages, modifier: Modifier = Modifier) =
-    SnackbarHost(messages.host, modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) { Banner(it) }
+    SnackbarHost(messages.host, modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) { data ->
+        Banner(data) {
+            messages.undo()
+            data.performAction()
+        }
+    }

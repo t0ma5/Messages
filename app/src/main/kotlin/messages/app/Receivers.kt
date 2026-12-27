@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import android.provider.Telephony.Sms
+import android.telephony.SmsManager
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import android.util.Log
@@ -23,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import messages.app.data.UNKNOWN_SENDER
+import messages.app.data.findCode
 import messages.app.data.parseNotice
 
 // Android gives a receiver about 10 seconds and keeps the app alive until then
@@ -91,24 +93,62 @@ class SmsReceiver : BroadcastReceiver() {
 }
 
 // Out of the archive, and a notification unless it is muted or open already
-private suspend fun arrived(app: MessagesApp, thread: Long) {
+suspend fun arrived(app: MessagesApp, thread: Long) {
     app.settings.archive(listOf(thread), false)
     app.library.refreshSafely()
-    if (app.openThread != thread && thread.toString() !in app.settings.muted) app.notifications.arrived(thread)
+    if (app.openThread != thread && thread.toString() !in app.settings.muted && !isQuiet(app, thread)) app.notifications.arrived(thread)
+}
+
+// From someone nobody knows, if those have a list of their own. A code to log in is still told: it is waited for.
+private fun isQuiet(app: MessagesApp, thread: Long): Boolean {
+    if (!app.settings.separatesStrangers || thread.toString() in app.settings.trusted) return false
+    val people = app.store.addressesOf(thread)
+    if (people.isEmpty() || !people.all(app.contacts::isStrangerNow) || app.store.isAnswered(thread)) return false
+    return app.store.unreadMessages(thread, isGroup = false).lastOrNull()?.let { findCode(it.text) } == null
 }
 
 private suspend fun messages.app.data.Library.refreshSafely() = withContext(Dispatchers.Main) { refresh() }
 
-// Only the notice that something is waiting. Loading it comes later.
+// The notice that a picture message is waiting. Nobody is told before it is loaded, or can't be.
 class MmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val data = intent.getByteArrayExtra("data") ?: return
         work(context) { app ->
             val notice = parseNotice(data) ?: return@work
-            val uri = app.store.saveWaiting(notice, simOf(intent), System.currentTimeMillis()) ?: return@work
-            val thread = uri.lastPathSegment?.toLongOrNull()?.let(app.store::threadOfMms) ?: return@work
-            arrived(app, thread)
+            val sim = simOf(intent)
+            val id = app.store.saveWaiting(notice, sim, System.currentTimeMillis())?.lastPathSegment?.toLongOrNull()
+            if (id == null) {
+                // The company says it again, so it is worth another try. The user knows of it already.
+                app.store.findWaiting(notice)?.let { if (!app.loader.isRoaming(sim)) app.loader.load(it, isAuto = true) }
+                if (!app.store.isKnown(notice)) app.notifications.unsaved(notice.from.ifEmpty { UNKNOWN_SENDER }, app.getString(R.string.picture_message))
+                return@work
+            }
+            val thread = app.store.threadOfMms(id) ?: return@work
+            if (app.loader.isRoaming(sim) || !app.loader.load(id, isAuto = true)) arrived(app, thread) else app.library.refreshSafely()
         }
+    }
+}
+
+// Android has loaded a picture message, or has given up
+class LoadedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.data?.lastPathSegment?.toLongOrNull() ?: return
+        val name = intent.getStringExtra(FILE) ?: return
+        val result = resultCode
+        val http = intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0)
+        val isAuto = intent.getBooleanExtra(IS_AUTO, false)
+        work(context) { app ->
+            val arrival = app.loader.loaded(id, name, result, http, isAuto) ?: return@work
+            // As a group message it can be in another conversation than its notice was
+            if (arrival.before != null && arrival.before != arrival.thread) app.notifications.cancel(arrival.before)
+            // Who has pressed "Load" sees on the page that it didn't work
+            if (arrival.isLoaded || isAuto) arrived(app, arrival.thread) else app.library.refreshSafely()
+        }
+    }
+
+    companion object {
+        const val FILE = "file"
+        const val IS_AUTO = "auto"
     }
 }
 

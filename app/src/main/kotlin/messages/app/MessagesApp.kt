@@ -5,17 +5,25 @@ import android.app.Application
 import android.app.role.RoleManager
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import messages.app.data.AutoBackup
 import messages.app.data.Backup
 import messages.app.data.Contacts
 import messages.app.data.Library
+import messages.app.data.Loader
 import messages.app.data.Sender
 import messages.app.data.Settings
 import messages.app.data.Store
+
+class Returned(val thread: Long, val text: String)
 
 class MessagesApp : Application() {
     // Work that goes on when a screen is left or the phone is rotated
@@ -32,12 +40,19 @@ class MessagesApp : Application() {
         private set
     lateinit var backup: Backup
         private set
+    lateinit var autoBackup: AutoBackup
+        private set
+    lateinit var loader: Loader
+        private set
     lateinit var notifications: Notifications
         private set
 
     // The conversation on the screen right now: what arrives there needs no notification
     @Volatile
     var openThread: Long? = null
+
+    // Taken back with "Undo": the page of this conversation puts the text into its field
+    var returned by mutableStateOf<Returned?>(null)
 
     // Only one app at a time may write messages. Never null on phones that can send any.
     val isSmsApp get() = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_SMS) == true
@@ -50,13 +65,32 @@ class MessagesApp : Application() {
         library = Library(this, scope, store, contacts, settings)
         sender = Sender(this, store, settings)
         backup = Backup(this, scope, store, library, sender)
+        autoBackup = AutoBackup(this, settings, store, backup)
+        loader = Loader(this, scope, store, sender)
+        loader.onForgotten = { id ->
+            withContext(Dispatchers.IO) {
+                try {
+                    store.threadOfMms(id)?.let { arrived(this@MessagesApp, it) }
+                } catch (e: RuntimeException) {
+                    Log.e("Messages", "Could not tell about a picture message", e)
+                }
+            }
+        }
         notifications = Notifications(this)
+        val started = System.currentTimeMillis()
         scope.launch(Dispatchers.IO) {
             // Copies that were made for other apps
             File(cacheDir, SHARED).listFiles()?.forEach { it.delete() }
+            try {
+                loader.cleanUp()
+                autoBackup.cleanUp()
+                autoBackup.plan()
+            } catch (e: RuntimeException) {
+                Log.e("Messages", "Could not prepare", e)
+            }
             if (isSmsApp && checkSelfPermission(READ_SMS) == PERMISSION_GRANTED) {
                 try {
-                    sender.findStale()
+                    sender.findStale(started)
                 } catch (e: RuntimeException) {
                     Log.e("Messages", "Could not look for unsent messages", e)
                 }

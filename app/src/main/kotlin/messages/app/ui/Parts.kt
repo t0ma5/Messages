@@ -196,13 +196,13 @@ fun ChoiceMenu(open: Boolean, onClose: () -> Unit, choices: () -> List<Choice>) 
 
 // A short message at the bottom. The one of Material has more space on the right than on the left.
 @Composable
-fun Banner(data: SnackbarData) {
+fun Banner(data: SnackbarData, onAction: () -> Unit = { data.performAction() }) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.padding(12.dp).widthIn(max = 600.dp).fillMaxWidth(), color = colors.inverseSurface, contentColor = colors.inverseOnSurface) {
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(data.visuals.message, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyMedium)
             data.visuals.actionLabel?.let { label ->
-                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { data.performAction() }.padding(horizontal = 16.dp), Alignment.Center) {
+                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 16.dp), Alignment.Center) {
                     // The space between letters is for capitals
                     Text(label, style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.sp))
                 }

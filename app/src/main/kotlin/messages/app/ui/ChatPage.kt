@@ -52,6 +52,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -78,10 +79,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import messages.app.MessagesApp
 import messages.app.R
+import messages.app.Returned
 import messages.app.copy
 import messages.app.data.Key
 import messages.app.data.Message
 import messages.app.data.Page
+import messages.app.data.Shelf
 import messages.app.data.Sim
 import messages.app.data.State
 import messages.app.data.canAnswer
@@ -89,6 +92,9 @@ import messages.app.data.findLinks
 import messages.app.data.readable
 
 private const val STEP = 200
+
+// Pictures and files of one message that are shown at first
+private const val MANY = 5
 
 // Messages closer together than this have one time below them
 private const val TOGETHER = 5 * 60 * 1000L
@@ -215,6 +221,7 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
     }
     val cantOpen = stringResource(R.string.cant_open)
     val archived = stringResource(R.string.archived)
+    val trusted = stringResource(R.string.trusted)
     val blocked = stringResource(R.string.blocked)
     val unblocked = stringResource(R.string.unblocked)
     val blockFailed = stringResource(R.string.block_failed)
@@ -265,6 +272,10 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
                         }
                     }
                 },
+                if (app.library.all?.firstOrNull { it.id == thread }?.let(app.library::shelfOf) == Shelf.STRANGERS) Choice(R.string.trust) {
+                    settings.trust(listOf(thread), true)
+                    messages.show(trusted, { settings.trust(listOf(thread), false) })
+                } else null,
                 if (address != null && canAnswer(address) && !app.contacts.isKnown(address)) Choice(R.string.add_contact) {
                     val intent = Intent(Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE).putExtra(ContactsContract.Intents.Insert.PHONE, address)
                     if (!app.open(intent)) messages.show(cantOpen)
@@ -332,10 +343,15 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
                 .then(frame),
             Arrangement.spacedBy(8.dp),
         ) {
-            if (message.isWaiting) Text(stringResource(R.string.picture_waiting), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-            for (attachment in message.attachments) AttachmentView(app, attachment) { if (!it) messages.show(cantOpen) }
+            if (message.isWaiting) Waiting(app, access, message)
+            // Many large pictures at once could fill the memory
+            var most by remember { mutableIntStateOf(MANY) }
+            for (attachment in message.attachments.take(most)) AttachmentView(app, attachment) { if (!it) messages.show(cantOpen) }
+            val more = message.attachments.size - most
+            if (more > 0) LineButton(stringResource(R.string.show_more, more), { most += MANY })
             if (message.text.isNotEmpty()) {
-                Text(remember(message.text) { withLinks(message.text) { link = it } }, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+                val shown = LocalResources.current.plain(message.text)
+                Text(remember(shown) { withLinks(shown) { link = it } }, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
             } else if (message.attachments.isEmpty() && !message.isWaiting) {
                 Text(stringResource(R.string.picture_message), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
             }
@@ -392,6 +408,24 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
                 }
             }
         }
+    }
+}
+
+// A picture message that is still at the phone company
+@Composable
+private fun Waiting(app: MessagesApp, access: Access, message: Message) {
+    val scope = rememberCoroutineScope()
+    val id = message.key.id
+    val isLoading = id in app.loader.loading
+    val text = when {
+        isLoading -> R.string.picture_loading
+        message.isGone -> R.string.picture_gone
+        id in app.loader.failed -> R.string.picture_failed
+        else -> R.string.picture_waiting
+    }
+    Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+    if (!isLoading && !message.isGone) {
+        LineButton(stringResource(R.string.load), { if (access.needSmsApp()) scope.launch { io { app.loader.load(id, isAuto = false) } } })
     }
 }
 
@@ -471,6 +505,15 @@ private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread
     var sims by remember { mutableStateOf(emptyList<Sim>()) }
     var sim by rememberSaveable { mutableIntStateOf(-1) }
     val sendFailed = stringResource(R.string.send_failed)
+    val sendingSoon = stringResource(R.string.sending_soon)
+
+    val returned = app.returned
+    LaunchedEffect(returned) {
+        if (returned != null && returned.thread == thread) {
+            text = if (text.isEmpty()) returned.text else "${returned.text}\n$text"
+            app.returned = null
+        }
+    }
 
     LaunchedEffect(thread) {
         val before = text
@@ -515,14 +558,24 @@ private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread
             text = ""
             app.store.noteDraft(thread, "")
             app.scope.launch {
-                val handed = io { app.sender.send(address, message, sim) }
-                if (handed == null) {
+                val waits = app.settings.waitsToSend
+                val uri = io { if (waits) app.sender.queue(address, message, sim) else app.sender.send(address, message, sim)?.uri }
+                if (uri == null) {
                     // Nothing was saved, so it goes back into the field, and into the draft if this page is closed by now
                     text = if (text.isEmpty()) message else "$message\n$text"
                     app.store.noteDraft(thread, text)
                     messages.show(sendFailed)
                 }
-                val now = io { handed?.uri?.lastPathSegment?.toLongOrNull()?.let(app.store::sms)?.thread }
+                val now = io { uri?.lastPathSegment?.toLongOrNull()?.let(app.store::sms)?.thread }
+                if (waits && uri != null) messages.showSending(app, sendingSoon, listOf(uri), {
+                    val place = now ?: thread
+                    // Back into the field, or into the draft if the conversation isn't open any more
+                    if (app.openThread == place) {
+                        app.returned = Returned(place, message)
+                    } else {
+                        io { app.addToDraft(address, message) }
+                    }
+                })
                 io { app.store.saveDraft(thread, address) }
                 if (now != null && now != thread && isShown) moved(now, text)
             }

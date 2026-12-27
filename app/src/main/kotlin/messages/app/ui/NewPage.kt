@@ -88,16 +88,35 @@ fun NewPage(app: MessagesApp, access: Access, messages: Messages, place: Place.N
         val message = text
         text = ""
         app.scope.launch {
-            val failed = to.filter { io { app.sender.send(it, message, sim) } == null }
+            val waits = app.settings.waitsToSend
+            val uris = to.associateWith { io { if (waits) app.sender.queue(it, message, sim) else app.sender.send(it, message, sim)?.uri } }
+            val failed = to.filter { uris[it] == null }
             if (failed.size == to.size) {
                 text = message
                 messages.show(sendFailed)
                 return@launch
             }
             val sent = to.size - failed.size
-            messages.show(if (failed.isEmpty()) resources.getQuantityString(R.plurals.sent_to, sent, sent) else resources.getString(R.string.sent_to_some, sent, failed.size))
+            val note = if (failed.isEmpty()) resources.getQuantityString(R.plurals.sent_to, sent, sent) else resources.getString(R.string.sent_to_some, sent, failed.size)
+            if (waits) {
+                // The page stays until they are gone, so that "Undo" has a place to put the text
+                messages.showSending(app, note, uris.values.filterNotNull(), {
+                    if (isOpen) {
+                        chosen = to
+                        // What was written meanwhile stays. It is there already if some couldn't be reached.
+                        text = when (text) {
+                            "", message -> message
+                            else -> "$message\n$text"
+                        }
+                    } else {
+                        for (address in to - failed.toSet()) io { app.addToDraft(address, message) }
+                    }
+                }, { if (isOpen && failed.isEmpty() && text.isEmpty()) back() })
+            } else {
+                messages.show(note)
+            }
             if (failed.isEmpty()) {
-                if (isOpen) back()
+                if (isOpen && !waits) back()
             } else {
                 // The others have it already
                 chosen = failed

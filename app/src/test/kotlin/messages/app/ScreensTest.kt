@@ -7,9 +7,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
+import android.provider.ContactsContract
 import android.provider.Telephony.Sms
 import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,15 +21,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Duration
+import messages.app.data.parseNotice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -153,6 +160,94 @@ class ScreensTest {
     }
 
     @Test
+    fun `swipe to delete, but not by a short flick`() {
+        waitForText("Great. The way")
+        val before = FakeTelephony.count("sms")
+        val row = rule.onNodeWithText("Great. The way", substring = true)
+        row.performTouchInput { swipeLeft(startX = width * 0.7f, endX = width * 0.45f, durationMillis = 40) }
+        rule.waitForIdle()
+        row.assertExists()
+        rule.onNodeWithText("Undo").assertDoesNotExist()
+        row.performTouchInput {
+            down(centerRight)
+            repeat(10) { moveBy(Offset(-width * 0.05f, 0f)) }
+        }
+        picture("swipe")
+        row.performTouchInput { up() }
+        waitForText("Conversation deleted")
+        row.assertDoesNotExist()
+        rule.onNodeWithText("Undo").performClick()
+        waitForText("Great. The way")
+        assertEquals(before, FakeTelephony.count("sms"))
+    }
+
+    @Test
+    fun `swipe to mark as unread, and as read again`() {
+        waitForText("Your parcel")
+        val row = rule.onNodeWithText("Your parcel", substring = true)
+        fun unread() = app.library.all.orEmpty().first { it.addresses == listOf("Posti") }.unread
+        assertEquals(0, unread())
+        row.performTouchInput { swipeRight() }
+        waitFor { unread() == 1 }
+        rule.waitForIdle()
+        row.performTouchInput { swipeRight() }
+        waitFor { unread() == 0 }
+    }
+
+    @Test
+    fun `wait before sending, with undo`() {
+        rule.runOnUiThread { app.settings.waitsToSend = true }
+        waitForText("Great. The way")
+        rule.onNodeWithText("Great. The way", substring = true).performClick()
+        waitForText("Yes, bringing cake")
+        rule.onNode(hasSetTextAction()).performTextInput("On my way")
+        rule.onNodeWithText("Send").performClick()
+        waitForText("Sending in a few seconds")
+        assertEquals(1, FakeTelephony.count("sms WHERE type = ${Sms.MESSAGE_TYPE_QUEUED}"))
+        picture("wait")
+        rule.onNodeWithText("Undo").performClick()
+        // Back in the field, and nothing was sent
+        waitFor { rule.onAllNodes(hasSetTextAction() and hasText("On my way")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, FakeTelephony.count("sms WHERE body = 'On my way' AND type != ${Sms.MESSAGE_TYPE_DRAFT}"))
+
+        rule.onNodeWithText("Send").performClick()
+        waitForText("Sending in a few seconds")
+        rule.mainClock.advanceTimeBy(6_000)
+        waitFor { FakeTelephony.count("sms WHERE type = ${Sms.MESSAGE_TYPE_OUTBOX}") == 1 }
+    }
+
+    @Test
+    fun `unknown senders have a page of their own`() {
+        Robolectric.buildContentProvider(FakeContacts::class.java).create(ContactsContract.AUTHORITY)
+        waitForText("Your parcel")
+        FakeTelephony.sms("+358405555555", "You have won", now, read = false)
+        rule.runOnUiThread {
+            app.settings.separatesStrangers = true
+            app.library.refresh()
+        }
+        waitForText("Unknown senders")
+        waitFor { rule.onAllNodesWithText("You have won").fetchSemanticsNodes().isEmpty() }
+        // Answered before
+        rule.onNodeWithText("Great. The way", substring = true).assertExists()
+        picture("strangers-hint")
+        rule.onNodeWithText("Unknown senders").performClick()
+        waitForText("You have won")
+        picture("strangers")
+    }
+
+    @Test
+    fun `a picture message that waits`() {
+        val data = byteArrayOf(0x8C.toByte(), 0x82.toByte(), 0x98.toByte()) + "T1".toByteArray() + byteArrayOf(0, 0x83.toByte()) + "http://x/1".toByteArray() + 0
+        app.store.saveWaiting(parseNotice(data)!!, -1, now)
+        waitForText("Picture message")
+        rule.onNodeWithText("Picture message").performClick()
+        waitForText("Picture message, not loaded yet")
+        picture("picture-waiting")
+        rule.onNodeWithText("Load").performClick()
+        waitForText("Loading a picture message")
+    }
+
+    @Test
     fun `search opens the message`() {
         waitForText("Great. The way")
         rule.onNodeWithContentDescription("Search").performClick()
@@ -178,6 +273,7 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Menu").performClick()
         rule.onNodeWithText("Settings").performClick()
         waitForText("Delivery reports")
+        rule.onNodeWithText("Automatic backup").assertExists()
         picture("settings")
     }
 

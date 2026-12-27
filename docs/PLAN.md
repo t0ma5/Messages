@@ -5,8 +5,8 @@ English only, dark by default. No internet permission, no Google Play services, 
 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
-**26 December 2026:** steps 1, 2, 3, 5 and 6 are written, with tests. Step 4 is put off (owner). Read through by a second
-model and corrected on 27 December. It builds on GitHub since 26 December and makes a signed APK. All 31 tests pass there. Nothing was tried on a phone yet, so no step is done. 0.1.8 is out as a test version.
+**28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. The older parts were read through by a second
+model and corrected on 27 December. It builds on GitHub since 26 December and makes a signed APK. Nothing was tried on a phone yet, so no step is done. 0.1.8 is out as a test version.
 
 ## Decided by the owner, 26 December 2026
 
@@ -14,7 +14,23 @@ model and corrected on 27 December. It builds on GitHub since 26 December and ma
 - Your own messages have a thin square border at the right, those of others are plain text at the left.
 - Delete happens at once, with "Undo" for 5 seconds. No bin.
 - "Copy code" in the notification is in the first version. Automatic backup, a folder for blocked messages and scheduled
-  messages are not.
+  messages are not. (Automatic backup was added on 28 December.)
+
+## Added on 28 December 2026
+
+- **Swipes** in the lists of conversations: left deletes with "Undo", right marks as unread, or as read if it is unread. Only the way counts
+  (40% of the width), not the speed. For those who can't swipe the same is in the actions of the screen reader and in the menu while selecting.
+- **Wait before sending**, off at first. The message is saved as "queued", which Android has a place for, and goes out when "Undo" is gone:
+  after 5 seconds, when another message takes the place of this one, or when the app is left. If the phone stops in between, it is "Not sent". "Undo"
+  and sending change the same row with a condition, so only one of them can win. Answers from the notification and "Try again" don't wait.
+- **Unknown senders**, off at first. Unknown is who is not in the contacts, never got a message from here, has no draft and was not moved out by
+  hand. Without access to the contacts nobody is unknown. No notifications for them, except when the newest message has a code to log in. A row
+  above the list tells how many new ones there are.
+- **Reactions of iPhones** are only shown differently: "👍 to: ...". The store keeps the words as they came, and copying gives those.
+  Only in English, only if the whole message has exactly that form.
+- **Automatic backup** once a day if messages came or went, with Android's `JobScheduler` (WorkManager would bring a network permission along).
+  The same file as the export. The newest 5 that this phone made stay. A new file is complete before an old one is removed. An empty store writes nothing.
+- **Search** marks the word in names too: the rest of the name turns quiet.
 
 Taken over from Gallery and Contacts, not asked again: the name of the package, Android 11 and up, new code instead of a fork,
 AGPL-3.0, tests on GitHub.
@@ -32,13 +48,11 @@ AGPL-3.0, tests on GitHub.
 1. **Read**: project, look, becoming the SMS app, list of conversations, one conversation, names from the contacts, light theme.
 2. **Send and receive SMS**: long messages, two SIMs, sent / failed / delivered, notifications with "Reply", "Mark as read" and "Copy code", drafts.
 3. **Order**: search, select several, delete with undo, pin, archive, mute, block.
-4. **Receive MMS**: pictures, videos, sound, contact cards, group messages. Put off. Until then only the notice of a waiting message is kept,
-   with the address it can be loaded from. The phone company deletes the message itself after some days.
+4. **Receive MMS**: pictures, videos, sound, contact cards, group messages. Loaded at once when the notice comes, while roaming only by "Load". Written on 28 December.
 5. **Files and other apps**: export, import, "Send message" from the phone app and Contacts, shared text.
 6. **Release**: icon, README with pictures, GitHub workflow with the check that the app can't go online, first APK.
 
-**Try it on a real phone after step 2**, with a real SIM, and not as the only SMS app before step 4: until then a picture message
-is only shown as "Picture message, can't be opened yet".
+**Try it on a real phone**, with a real SIM, and not as the only SMS app before SMS and MMS have arrived there.
 
 ## Pages
 
@@ -48,15 +62,16 @@ is only shown as "Picture message, can't be opened yet".
 | Conversation | Name, call (opens the phone app), menu. Messages by day, time below the last of a group. Field and "Send" at the bottom, the SIM beside it if there are two. From 2 parts on: "2 messages" |
 | New message | Name or number, contacts below while typing. Several people: each gets an SMS of their own, and the page says so |
 | Group message (MMS) | The name of the sender above each message. Instead of the field: "Write to one person", as an answer to all would be an MMS |
-| Settings | Notifications (opens Android's page, also for the lock screen), delivery reports, light theme, blocked numbers, import, export, licences, source |
+| Unknown senders | Like the list of messages. Only if turned on |
+| Settings | Notifications (opens Android's page, also for the lock screen), wait before sending, unknown senders apart, delivery reports, blocked numbers, light theme, automatic backup, export, import, updates, licences, source |
 
-Main menu: Select, Archive, Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
+Main menu: Select, Archive, Unknown senders (if turned on), Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
 Long press on a message: Copy, Select text, Share, Details, Delete.
 
 ## How the hard parts work
 
 **The messages are Android's.** They stay in Android's own store (`Telephony`), so changing to this app and away from it loses nothing and
-needs no import. Some apps keep a second copy in a database of their own, and get bugs when the two differ. Here there is none. Only what Android has no place for (pinned, muted, archived) is in a small file.
+needs no import. Some apps keep a second copy in a database of their own, and get bugs when the two differ. Here there is none. Only what Android has no place for (pinned, muted, archived, moved out of the unknown senders) is in a small file.
 
 **The SMS app of the phone.** Only one app at a time may write messages. Without that role the app shows what is there and a notice with
 "Make this the SMS app". From Android 13 or 15 on, depending on the phone, Android may refuse this to an app installed from a file until
@@ -68,17 +83,21 @@ needs no import. Some apps keep a second copy in a database of their own, and ge
 - A long SMS is joined before it is saved.
 - A sent message is saved as "Sending" before it goes out. If the phone stops in between, it is shown as "Not sent" with "Try again",
   and is never sent twice by itself.
-- If an MMS can't be loaded, the notice of it stays in the conversation with "Load again".
+- If an MMS can't be loaded, the notice of it stays in the conversation with "Load". It is only removed when the message is saved whole.
+  If the phone company says that the message is gone, the notice says so.
 
 **Receiving MMS without internet permission.** Android itself loads the message from the phone company
 (`SmsManager.downloadMultimediaMessage`) and gives the app a file.
-The app then takes the file apart. For that, the parser from mmslib is taken over (Apache-2.0, the
-folder `pdu_alt`, at most 9,000 lines), not the whole library with its 41,000 lines, old network code and parts that go online by themselves.
+The app then takes the file apart with a small parser of its own (`MmsFile.kt`, about 300 lines). Taking over the one of mmslib was the first
+idea, but that is 9,000 lines, mostly for sending.
+
+A message to several people is a group. The own number is left out if the SIM card knows it. Many don't, and then it is shown as one of the group.
 
 Some companies send an MMS again until its arrival is confirmed. So the same message is never saved twice, and the confirmation is sent
 through Android as well. Whether every company accepts that can't be known beforehand.
 
-A received file is untrusted: a broken one must not crash the app, and pictures are only decoded at the size they are shown.
+A received file is untrusted: a broken one must not crash the app, and pictures are
+decoded with at most 1024 pixels on a side, 5 of a message at first. A message can have 50 parts at most.
 
 **Delete with undo.** The message disappears at once and is deleted when the 5 seconds are over or the app is left. If the app is
 stopped before that, it is still there. Only the messages that were there when "Delete" was pressed are deleted, not one that arrives meanwhile.
@@ -98,10 +117,10 @@ Restore". The same file imported twice doesn't make everything double. The file 
 ## Technology
 
 - The versions of Gallery: Kotlin 2.5.0, AGP 9.5.3, Compose BOM 2026.12.00, `minSdk` 30, `targetSdk` 37, one module, no Hilt, no Room.
-- Added: nothing. The parser above comes with step 4. Pictures are decoded by Android, videos and sound open in another app.
+- Added: nothing. Pictures are decoded by Android, videos and sound open in another app.
 - No native code, so one APK runs on arm64 without being split.
-- Permissions: read, send and receive SMS, receive MMS, read contacts (optional), phone state (for two SIMs), notifications. No exact alarms,
-  no start after a reboot, no calls.
+- Permissions: read, send and receive SMS, receive MMS, read contacts (optional), phone state (for two SIMs), notifications, and after a
+  reboot (only so that the daily backup goes on). No exact alarms, no calls.
 - `ui/` comes from the design skill. `data/` has one file each for reading, sending, receiving, MMS, files and settings.
 - Tests with Robolectric and a pretend message store, screenshots in dark and light, at normal and largest font, 360 dp wide.
   Must hold: 50,000 messages scroll smoothly, broken MMS files don't crash, export and import give the same messages back.
@@ -124,9 +143,13 @@ Restore". The same file imported twice doesn't make everything double. The file 
 | Sending MMS, group messages to all | later, only if missed |
 | Copy a code from the notification | yes |
 | Blocked numbers | yes, Android's list |
-| Blocked words, spam folder, blocking unknown numbers | later |
+| Unknown senders apart, without notifications | yes, a setting |
+| Blocked words, spam folder | later |
+| Swipe to delete, to mark as unread | yes |
+| Delayed sending | yes, a setting |
+| Reactions of iPhones | shown, in English. Not sent |
 | Scheduled messages | later |
-| Automatic backup | later. Contacts gets one, its code can then be used here |
+| Automatic backup | yes |
 | Bin | no, by decision |
 | App lock | later. Gallery has one that can be used here |
 | Colors, icon colors, font size, date format, send with Enter, character counter, message size limit | no. Font size follows Android |
@@ -135,5 +158,5 @@ Restore". The same file imported twice doesn't make everything double. The file 
 ## Licence
 
 AGPL-3.0 like Gallery and NoteSync. Parts that follow a GPL-3.0 app stay GPL-3.0. The app names it under Licences, and the text of
-that licence is in `docs/`. The parser: Apache-2.0.
+that licence is in `docs/`.
 Montserrat: OFL.

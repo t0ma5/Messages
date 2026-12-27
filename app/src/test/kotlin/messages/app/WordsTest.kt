@@ -7,11 +7,15 @@ import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import messages.app.data.Stored
+import messages.app.data.Thing
 import messages.app.data.canAnswer
 import messages.app.data.escapeLike
 import messages.app.data.findCode
 import messages.app.data.findLinks
+import messages.app.data.findReaction
 import messages.app.data.parseNotice
+import messages.app.data.tooOld
 import messages.app.ui.dayName
 import messages.app.ui.shortTime
 import org.junit.Assert.assertEquals
@@ -101,6 +105,35 @@ class WordsTest {
         assertEquals(Sms.STATUS_FAILED, simpleStatus(0x46, "3gpp"))
         assertEquals(Sms.STATUS_COMPLETE, simpleStatus(0x02 shl 16, "3gpp2"))
         assertEquals(Sms.STATUS_FAILED, simpleStatus(0x03 shl 24, "3gpp2"))
+    }
+
+    private fun told(text: String) = findReaction(text)?.let { listOf(it.sign, it.text, it.thing, it.isRemoved) }
+
+    @Test
+    fun `reactions of iPhones`() {
+        assertEquals(listOf("👍", "See you at six", Thing.TEXT, false), told("Liked “See you at six”"))
+        assertEquals(listOf("😂", "Line 1\nLine 2", Thing.TEXT, false), told("Laughed at “Line 1\nLine 2”"))
+        assertEquals(listOf("❤️", null, Thing.PICTURE, false), told("Loved an image"))
+        assertEquals(listOf("🎉", "Done", Thing.TEXT, false), told("Reacted 🎉 to “Done”"))
+        assertEquals(listOf("❤️", "Done", Thing.TEXT, true), told("Removed a heart from “Done”"))
+        assertEquals(listOf("‼️", "Done", Thing.TEXT, false), told("Emphasized \"Done\""))
+    }
+
+    @Test
+    fun `other words are not reactions`() {
+        for (text in listOf("Liked it a lot", "Loved “Dune”, you should see it", "I liked “Dune”", "Reacted badly to “Dune”", "Removed him from “Friends”", "Liked", "")) assertNull(text, told(text))
+    }
+
+    @Test
+    fun `old backups go, the new one and other files stay`() {
+        fun name(day: Int) = "messages-backup-2026-12-%02d-101500.json".format(day)
+        val files = (1..7).map { Stored(name(it), "$it") } + Stored("messages-backup-old.json", "a") + Stored("photo.jpg", "b")
+        val made = files.map { it.name }.toSet()
+        assertEquals(setOf("1", "2"), tooOld(files, made, files[6]).map { it.id }.toSet())
+        // Another phone uses the same folder
+        assertTrue(tooOld(files, setOf(name(7)), files[6]).isEmpty())
+        // The clock was wrong
+        assertEquals(setOf("2"), tooOld(files, made, files[0]).map { it.id }.toSet())
     }
 
     private fun text(words: String) = words.toByteArray() + 0

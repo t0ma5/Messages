@@ -1,25 +1,30 @@
 package messages.app
 
+import android.Manifest.permission.READ_CONTACTS
 import android.Manifest.permission.READ_SMS
 import android.app.Activity
 import android.net.Uri
 import android.os.Looper
+import android.provider.ContactsContract
 import android.provider.Telephony.Sms
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import messages.app.data.Key
 import messages.app.data.MMS_WAITING
 import messages.app.data.Outcome
+import messages.app.data.Shelf
 import messages.app.data.State
 import messages.app.data.parseNotice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -110,13 +115,13 @@ class StoreTest {
         val thread = FakeTelephony.threadOf(listOf(ANNA))
         app.settings.pin(listOf(thread), true)
         app.library.refresh()
-        waitFor { app.library.conversations(false)?.size == 1 }
+        waitFor { app.library.conversations(Shelf.LIST)?.size == 1 }
 
         val first = app.library.removeConversations(listOf(thread))
-        assertEquals(0, app.library.conversations(false)?.size)
+        assertEquals(0, app.library.conversations(Shelf.LIST)?.size)
         app.library.undo(first)
         app.library.finish(first)
-        assertEquals(1, app.library.conversations(false)?.size)
+        assertEquals(1, app.library.conversations(Shelf.LIST)?.size)
         assertEquals(1, FakeTelephony.count("sms"))
 
         app.library.finish(app.library.removeConversations(listOf(thread)))
@@ -198,6 +203,79 @@ class StoreTest {
         assertEquals(State.SENDING, app.store.sms(fresh)!!.state)
         app.sender.sent(Uri.parse("content://sms/$id"), Activity.RESULT_OK, isLast = true, time = now - 3_600_000)
         assertEquals(State.SENT, app.store.sms(id)!!.state)
+    }
+
+    @Test
+    fun `a waiting message goes out, or comes back, never both`() {
+        val sent = app.sender.queue(ANNA, "One", -1)!!
+        val id = sent.lastPathSegment!!.toLong()
+        assertEquals("${Sms.MESSAGE_TYPE_QUEUED}", FakeTelephony.column("sms", id, "type"))
+        assertTrue(app.sender.release(sent)!!.isAccepted)
+        assertEquals("${Sms.MESSAGE_TYPE_OUTBOX}", FakeTelephony.column("sms", id, "type"))
+        assertNull(app.sender.release(sent))
+        assertFalse(app.sender.takeBack(sent))
+        assertNotNull(app.store.sms(id))
+
+        val back = app.sender.queue(ANNA, "Two", -1)!!
+        assertTrue(app.sender.takeBack(back))
+        assertNull(app.sender.release(back))
+        assertEquals(1, FakeTelephony.count("sms"))
+
+        // The phone stopped while it was waiting
+        val left = app.sender.queue(ANNA, "Three", -1)!!
+        app.sender.findStale(System.currentTimeMillis() + 1)
+        assertEquals(State.FAILED, app.store.sms(left.lastPathSegment!!.toLong())!!.state)
+    }
+
+    @Test
+    fun `marked as unread is only the last one that was received`() {
+        FakeTelephony.sms(ANNA, "One", now - 9000)
+        FakeTelephony.sms(ANNA, "Two", now - 6000)
+        FakeTelephony.sms(ANNA, "Mine", now - 3000, Sms.MESSAGE_TYPE_SENT)
+        FakeTelephony.sms(BEN, "Mine too", now, Sms.MESSAGE_TYPE_SENT)
+        val thread = FakeTelephony.threadOf(listOf(ANNA))
+        assertTrue(app.store.markUnread(thread))
+        assertEquals(listOf("Two"), app.store.unreadMessages(thread, false).map { it.text })
+        assertFalse(app.store.markUnread(FakeTelephony.threadOf(listOf(BEN))))
+    }
+
+    @Test
+    fun `who is unknown and was never answered has another list`() {
+        Robolectric.buildContentProvider(FakeContacts::class.java).create(ContactsContract.AUTHORITY)
+        shadowOf(app).grantPermissions(READ_CONTACTS)
+        val emma = "+447700900142"
+        FakeTelephony.sms(emma, "I am in the contacts", now - 5000)
+        FakeTelephony.sms(ANNA, "Known because of the answer", now - 4000)
+        FakeTelephony.sms(ANNA, "Hi", now - 3000, Sms.MESSAGE_TYPE_SENT)
+        FakeTelephony.sms(BEN, "You have won", now - 2000)
+        fun shelf(shelf: Shelf) = app.library.conversations(shelf).orEmpty().map { it.addresses.single() }
+        app.library.refresh()
+        waitFor { shelf(Shelf.LIST).size == 3 }
+
+        app.settings.separatesStrangers = true
+        app.library.refresh()
+        waitFor { shelf(Shelf.STRANGERS) == listOf(BEN) }
+        assertEquals(listOf(ANNA, emma), shelf(Shelf.LIST))
+        val ben = FakeTelephony.threadOf(listOf(BEN))
+        app.settings.archive(listOf(ben), true)
+        assertEquals(listOf(BEN), shelf(Shelf.ARCHIVE))
+        app.settings.archive(listOf(ben), false)
+        app.settings.trust(listOf(ben), true)
+        assertTrue(shelf(Shelf.STRANGERS).isEmpty())
+        assertEquals(3, shelf(Shelf.LIST).size)
+    }
+
+    @Test
+    fun `the backup sees when something came or went`() {
+        val empty = app.store.mark()
+        val id = FakeTelephony.sms(ANNA, "One", now, read = false)
+        val one = app.store.mark()
+        assertNotEquals(empty, one)
+        app.store.markRead(FakeTelephony.threadOf(listOf(ANNA)))
+        assertEquals(one, app.store.mark())
+        FakeTelephony.sms(ANNA, "Two", now)
+        app.store.delete(listOf(Key(false, id)))
+        assertNotEquals(one, app.store.mark())
     }
 
     @Test

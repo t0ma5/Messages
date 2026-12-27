@@ -16,12 +16,31 @@ class Settings(context: Context) {
     var light by Saved(store, "light", false)
     var deliveryReports by Saved(store, "deliveryReports", false)
 
+    // A few seconds with "Undo" before a message goes out
+    var waitsToSend by Saved(store, "waitsToSend", false)
+
+    // People who are not in the contacts and never got a message from here have a list of their own
+    var separatesStrangers by Saved(store, "separatesStrangers", false)
+
+    // The automatic backup, see AutoBackup. An empty folder: it is off.
+    var backupFolder by Saved(store, "backupFolder", "")
+    var backupMark by Saved(store, "backupMark", "")
+    var backupFile by Saved(store, "backupFile", "")
+    var backupName by Saved(store, "backupName", "")
+    var backupNames by Saved<Set<String>>(store, "backupNames", emptySet())
+    var backupTime by Saved(store, "backupTime", 0L)
+    var backupFailed by Saved(store, "backupFailed", false)
+
     // What Android has no place for: numbers of conversations, as text
     var pinned by Saved<Set<String>>(store, "pinned", emptySet())
         private set
     var muted by Saved<Set<String>>(store, "muted", emptySet())
         private set
     var archived by Saved<Set<String>>(store, "archived", emptySet())
+        private set
+
+    // Moved out of the list of strangers by hand
+    var trusted by Saved<Set<String>>(store, "trusted", emptySet())
         private set
 
     // Also called while a message arrives, so two threads could change the same set
@@ -40,10 +59,16 @@ class Settings(context: Context) {
         archived = archived.with(threads, on)
     }
 
+    @Synchronized
+    fun trust(threads: Collection<Long>, on: Boolean) {
+        trusted = trusted.with(threads, on)
+    }
+
     fun forget(threads: Collection<Long>) {
         pin(threads, false)
         mute(threads, false)
         archive(threads, false)
+        trust(threads, false)
     }
 
     private fun Set<String>.with(threads: Collection<Long>, on: Boolean): Set<String> {
@@ -63,6 +88,8 @@ class Saved<T : Any>(private val store: SharedPreferences, private val name: Str
         store.edit {
             when (value) {
                 is Boolean -> putBoolean(name, value)
+                is String -> putString(name, value)
+                is Long -> putLong(name, value)
                 is Set<*> -> putStringSet(name, value.map { it.toString() }.toSet())
                 else -> error("Can't save $name")
             }
@@ -74,6 +101,8 @@ class Saved<T : Any>(private val store: SharedPreferences, private val name: Str
     private fun read(default: T): T = try {
         when (default) {
             is Boolean -> store.getBoolean(name, default)
+            is String -> store.getString(name, null) ?: default
+            is Long -> store.getLong(name, default)
             // A copy: the set of the store must not be changed
             is Set<*> -> store.getStringSet(name, null)?.toSet() ?: default
             else -> error("Can't read $name")

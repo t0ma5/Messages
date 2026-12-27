@@ -23,11 +23,14 @@ import messages.app.MessagesApp
 import messages.app.R
 import messages.app.Start
 import messages.app.data.Outcome
+import messages.app.data.Shelf
 
 sealed interface Place {
     data object Home : Place
 
     data object Archive : Place
+
+    data object Strangers : Place
 
     // text: to put into the field, date: the message to show
     data class Chat(val thread: Long, val text: String = "", val date: Long? = null) : Place
@@ -47,6 +50,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
             when (it) {
                 Place.Home -> "home"
                 Place.Archive -> "archive"
+                Place.Strangers -> "strangers"
                 // The text is in the draft by now
                 is Place.Chat -> "chat ${it.thread}"
                 is Place.New -> "new"
@@ -61,6 +65,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
             val thread = name.substringAfter(' ', "").toLongOrNull()
             when (name.substringBefore(' ')) {
                 "archive" -> Place.Archive
+                "strangers" -> Place.Strangers
                 "chat" -> if (thread == null) Place.Home else Place.Chat(thread)
                 "new" -> Place.New()
                 "find" -> Place.Find(thread)
@@ -115,7 +120,11 @@ fun AppScreens(app: MessagesApp, start: Start?) {
 
     // The app is left: "Undo" can't be pressed any more
     LifecycleStartEffect(messages) {
-        onStopOrDispose { messages.clear() }
+        messages.isLeft = false
+        onStopOrDispose {
+            messages.isLeft = true
+            messages.clear()
+        }
     }
 
     val outcome = app.backup.outcome
@@ -132,7 +141,9 @@ fun AppScreens(app: MessagesApp, start: Start?) {
         // Pages below keep where they were scrolled to
         saved.SaveableStateProvider(keyOf(places.lastIndex)) {
             when (place) {
-                Place.Home, Place.Archive -> ConversationPage(app, access, messages, place == Place.Archive, ::open, ::back)
+                Place.Home -> ConversationPage(app, access, messages, Shelf.LIST, ::open, ::back)
+                Place.Archive -> ConversationPage(app, access, messages, Shelf.ARCHIVE, ::open, ::back)
+                Place.Strangers -> ConversationPage(app, access, messages, Shelf.STRANGERS, ::open, ::back)
                 is Place.Chat -> ChatPage(app, access, messages, place, ::open, { change(places.dropLast(1) + it) }, ::back)
                 is Place.New -> NewPage(app, access, messages, place, { change(places.dropLast(1) + it) }, ::back)
                 is Place.Find -> FindPage(app, place.thread, ::open, ::back)

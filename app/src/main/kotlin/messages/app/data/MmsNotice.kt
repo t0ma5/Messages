@@ -1,7 +1,5 @@
 package messages.app.data
 
-import java.io.ByteArrayOutputStream
-
 // What the phone company sends when a picture message is waiting: who it is from and where it can be loaded.
 // The format is that of the Open Mobile Alliance, "MMS Encapsulation Protocol", on top of "WAP-230 WSP".
 class MmsNotice(
@@ -18,14 +16,14 @@ class MmsNotice(
     fun expires(now: Long): Long = if (isExpiryFromNow) now / 1000 + expiry else expiry
 }
 
-private const val SUBJECT = 0x96
-private const val FROM = 0x89
-private const val TYPE = 0x8C
-private const val TRANSACTION = 0x98
+internal const val SUBJECT = 0x96
+internal const val FROM = 0x89
+internal const val TYPE = 0x8C
+internal const val TRANSACTION = 0x98
 private const val LOCATION = 0x83
 private const val SIZE = 0x8E
 private const val EXPIRY = 0x88
-private const val VERSION = 0x8D
+internal const val VERSION = 0x8D
 
 // Comes from outside: anything that isn't as it should be gives null, never a crash
 fun parseNotice(data: ByteArray): MmsNotice? = try {
@@ -62,30 +60,49 @@ fun parseNotice(data: ByteArray): MmsNotice? = try {
 }
 
 // "+358401234567/TYPE=PLMN"; nothing if the sender wants to stay unknown
-private fun address(value: ByteArray): String =
+internal fun address(value: ByteArray): String =
     if (value.firstOrNull()?.toInt()?.and(0xFF) != 0x80) "" else encodedText(value.copyOfRange(1, value.size), hasLength = true).substringBefore("/TYPE=")
 
-private fun plainText(value: ByteArray) = String(value, Charsets.UTF_8).trimEnd('\u0000').removePrefix("\u007F")
+internal fun plainText(value: ByteArray) = String(value, Charsets.UTF_8).trimEnd('\u0000').removePrefix("\u007F")
 
 // A text, or its length, its set of characters and the text
-private fun encodedText(value: ByteArray, hasLength: Boolean): String {
+internal fun encodedText(value: ByteArray, hasLength: Boolean): String {
     val first = value.firstOrNull()?.toInt()?.and(0xFF) ?: return ""
     if (first in 0x20..0x7F) return plainText(value)
     val reader = Bytes(value)
     // Inside "from" the length is still there, elsewhere Bytes.value has taken it away
     if (hasLength) reader.length()
-    val charset = when (reader.byte().also { if (it < 0x80) reader.number(it) }) {
-        0x84 -> Charsets.ISO_8859_1
-        else -> Charsets.UTF_8
-    }
-    return String(reader.rest(), charset).trimEnd('\u0000').removePrefix("\u007F")
+    val charset = reader.byte().let { if (it < 0x80) reader.number(it).toInt() else it and 0x7F }
+    return String(reader.rest(), charsetOf(charset)).trimEnd('\u0000').removePrefix("\u007F")
 }
 
-private class Bytes(private val data: ByteArray) {
+// Reads packed values one after the other
+internal class Bytes(private val data: ByteArray) {
     private var at = 0
     val isAtEnd get() = at >= data.size
 
+    val left get() = data.size - at
+
+    fun peek(): Int = data[at].toInt() and 0xFF
+
     fun byte(): Int = data[at++].toInt() and 0xFF
+
+    fun take(size: Int): ByteArray {
+        if (size < 0 || size > left) throw IndexOutOfBoundsException()
+        return data.copyOfRange(at, at + size).also { at += size }
+    }
+
+    // Up to the zero that ends it
+    fun text(): ByteArray {
+        val end = (at until data.size).firstOrNull { data[it] == 0.toByte() } ?: throw IndexOutOfBoundsException()
+        return take(end - at).also { at++ }
+    }
+
+    fun textOrRest(): ByteArray = try {
+        text()
+    } catch (_: IndexOutOfBoundsException) {
+        rest()
+    }
 
     fun rest(): ByteArray = data.copyOfRange(at, data.size).also { at = data.size }
 
@@ -105,6 +122,11 @@ private class Bytes(private val data: ByteArray) {
         val first = byte()
         if (first < 31) return first
         if (first > 31) throw IndexOutOfBoundsException()
+        return varied()
+    }
+
+    // A number with 7 bits in each byte
+    fun varied(): Int {
         var length = 0
         repeat(5) {
             val next = byte()
@@ -116,18 +138,8 @@ private class Bytes(private val data: ByteArray) {
 
     // The value of a header, whatever kind it is, without its length
     fun value(): ByteArray {
-        val first = data[at].toInt() and 0xFF
+        val first = peek()
         if (first >= 0x80) return byteArrayOf(data[at++])
-        if (first <= 31) {
-            val length = length()
-            if (length < 0 || length > data.size - at) throw IndexOutOfBoundsException()
-            return data.copyOfRange(at, at + length).also { at += length }
-        }
-        val text = ByteArrayOutputStream()
-        while (true) {
-            val next = byte()
-            if (next == 0) return text.toByteArray()
-            text.write(next)
-        }
+        return if (first <= 31) take(length()) else text()
     }
 }

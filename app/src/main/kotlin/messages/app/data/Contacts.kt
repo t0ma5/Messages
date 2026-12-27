@@ -37,6 +37,12 @@ class Contacts(private val context: Context, private val scope: CoroutineScope) 
 
     fun name(addresses: List<String>): String = addresses.joinToString { name(it) }
 
+    // Looked for and not found. Not as long as that isn't sure.
+    fun isStranger(address: String) = canRead && names[address]?.isEmpty() == true
+
+    // Waits for Android: not on the main thread
+    fun isStrangerNow(address: String) = lookUp(address)?.isEmpty() == true
+
     fun isKnown(address: String) = !names[address].isNullOrEmpty()
 
     // On the main thread
@@ -50,8 +56,8 @@ class Contacts(private val context: Context, private val scope: CoroutineScope) 
     private suspend fun look(addresses: Collection<String>) {
         // The first ones are on the screen first
         for (some in addresses.chunked(20)) {
-            val found = withContext(Dispatchers.IO) { some.associateWith { nameNow(it).orEmpty() } }
-            names.putAll(found)
+            val found = withContext(Dispatchers.IO) { some.associateWith { lookUp(it) } }
+            for ((address, name) in found) if (name != null) names[address] = name
         }
     }
 
@@ -70,13 +76,19 @@ class Contacts(private val context: Context, private val scope: CoroutineScope) 
     }
 
     // Waits for Android: not on the main thread
-    fun nameNow(address: String): String? {
-        if (!canRead || address.isBlank()) return null
+    fun nameNow(address: String): String? = lookUp(address)?.ifEmpty { null }
+
+    // Empty: not in the contacts. null: Android gave no answer, for example without access or without a contacts app.
+    private fun lookUp(address: String): String? {
+        if (!canRead) return null
+        if (address.isBlank()) return ""
         return try {
-            resolver.rows(Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address)), arrayOf(PhoneLookup.DISPLAY_NAME)) { it.text(0) }
-                .firstOrNull { it.isNotBlank() }
+            resolver.query(Uri.withAppendedPath(PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address)), arrayOf(PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
+                var name = ""
+                while (name.isBlank() && it.moveToNext()) name = it.text(0)
+                name.trim()
+            }
         } catch (_: RuntimeException) {
-            // Some phones have no contacts app at all
             null
         }
     }

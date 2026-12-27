@@ -1,4 +1,4 @@
-// The first page and the archive: all conversations
+// The first page, the archive and the unknown senders: lists of conversations
 package messages.app.ui
 
 import android.content.Intent
@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,33 +39,59 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 import messages.app.MessagesApp
 import messages.app.R
 import messages.app.data.Conversation
 import messages.app.data.Removal
+import messages.app.data.Shelf
 
 @Composable
-fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArchive: Boolean, open: (Place) -> Unit, back: () -> Unit) {
+fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf: Shelf, open: (Place) -> Unit, back: () -> Unit) {
     val settings = app.settings
     val resources = LocalResources.current
     // null: nothing is being selected
     var chosen by remember { mutableStateOf<Set<Long>?>(null) }
-    val list = app.library.conversations(isArchive)
+    val isArchive = shelf == Shelf.ARCHIVE
+    val scope = rememberCoroutineScope()
+    val list = app.library.conversations(shelf)
     // One that is gone meanwhile can't stay selected
     val selected = chosen?.let { some -> list.orEmpty().map { it.id }.filter { it in some } }
     val archived = stringResource(R.string.archived)
     val unarchived = stringResource(R.string.unarchived)
+    val trusted = stringResource(R.string.trusted)
+    val nothingReceived = stringResource(R.string.nothing_received)
 
+    fun trust(threads: List<Long>) {
+        settings.trust(threads, true)
+        chosen = null
+        messages.show(trusted, { settings.trust(threads, false) })
+    }
+    fun markRead(threads: List<Long>) {
+        threads.forEach(app.notifications::cancel)
+        app.library.markRead(threads)
+    }
+    fun markUnread(threads: List<Long>) {
+        scope.launch {
+            val count = threads.count { app.library.markUnread(it) }
+            if (count == 0) messages.show(nothingReceived)
+        }
+    }
     fun archive(threads: List<Long>) {
         settings.archive(threads, !isArchive)
         chosen = null
         messages.show(if (isArchive) unarchived else archived, { settings.archive(threads, isArchive) })
     }
-    fun delete(threads: List<Long>) {
-        if (!access.needSmsApp()) return
+    // false: Android has to be asked first
+    fun delete(threads: List<Long>): Boolean {
+        if (!access.needSmsApp()) return false
         chosen = null
         messages.showRemoval(app, app.library.removeConversations(threads), resources.getQuantityString(R.plurals.conversations_deleted, threads.size, threads.size))
+        return true
     }
 
     BackHandler(selected != null) { chosen = null }
@@ -74,12 +101,18 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArc
                 if (selected.isNotEmpty()) {
                     IconAction(R.drawable.ic_delete, stringResource(R.string.delete), { delete(selected) })
                     MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
-                        listOf(
+                        listOfNotNull(
+                            if (shelf == Shelf.STRANGERS) Choice(R.string.trust) { trust(selected) } else null,
                             Choice(if (isArchive) R.string.from_archive else R.string.to_archive) { archive(selected) },
                             Choice(R.string.mark_read) {
                                 if (access.needSmsApp()) {
-                                    selected.forEach(app.notifications::cancel)
-                                    app.library.markRead(selected)
+                                    markRead(selected)
+                                    chosen = null
+                                }
+                            },
+                            Choice(R.string.mark_unread) {
+                                if (access.needSmsApp()) {
+                                    markUnread(selected)
                                     chosen = null
                                 }
                             },
@@ -99,10 +132,10 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArc
                     }
                 }
             }
-        } else if (isArchive) {
+        } else if (shelf != Shelf.LIST) {
             TopRow {
                 IconAction(R.drawable.ic_back, stringResource(R.string.back), back, Modifier.padding(start = 6.dp))
-                Caps(stringResource(R.string.archive), Modifier.weight(1f).padding(start = 6.dp), MaterialTheme.typography.labelLarge)
+                Caps(stringResource(if (isArchive) R.string.archive else R.string.strangers), Modifier.weight(1f).padding(start = 6.dp), MaterialTheme.typography.labelLarge)
                 if (!list.isNullOrEmpty()) IconAction(R.drawable.ic_check, stringResource(R.string.select), { chosen = emptySet() })
             }
         } else {
@@ -115,6 +148,7 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArc
                     listOfNotNull(
                         if (list.isNullOrEmpty()) null else Choice(R.string.select) { chosen = emptySet() },
                         if (access.canRead) Choice(R.string.archive) { open(Place.Archive) } else null,
+                        if (access.canRead && settings.separatesStrangers) Choice(R.string.strangers) { open(Place.Strangers) } else null,
                         Choice(R.string.settings) { open(Place.Settings) },
                     )
                 }
@@ -130,6 +164,11 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArc
                 })
             }
         }
+        if (shelf == Shelf.LIST && selected == null && access.canRead) {
+            // Nobody is told when they write, so this is the only sign of it
+            val count = app.library.conversations(Shelf.STRANGERS).orEmpty().sumOf { it.unread }
+            if (count > 0) ListRow(stringResource(R.string.strangers), { open(Place.Strangers) }, Modifier.page(), info = pluralStringResource(R.plurals.unread, count, count))
+        }
         when {
             !access.canRead -> EmptyStart(
                 stringResource(R.string.start_text),
@@ -139,6 +178,7 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArc
             // Still reading: that is short
             list == null -> {}
             list.isEmpty() && isArchive -> Empty(stringResource(R.string.empty_archive))
+            list.isEmpty() && shelf == Shelf.STRANGERS -> Empty(stringResource(R.string.no_strangers))
             list.isEmpty() -> EmptyStart(stringResource(R.string.no_messages), Action(stringResource(R.string.new_message)) { if (access.needSmsApp()) open(Place.New()) })
             else -> Conversations(app, list, selected, { id ->
                 val now = chosen
@@ -147,13 +187,21 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, isArc
                 } else {
                     chosen = if (id in now) now - id else now + id
                 }
-            }, { id -> chosen = chosen.orEmpty() + id })
+            }, { id -> chosen = chosen.orEmpty() + id }, { id -> delete(listOf(id)) }) { conversation ->
+                if (access.needSmsApp()) {
+                    val threads = listOf(conversation.id)
+                    if (conversation.unread > 0) markRead(threads) else markUnread(threads)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Conversations(app: MessagesApp, list: List<Conversation>, selected: List<Long>?, onClick: (Long) -> Unit, onLongClick: (Long) -> Unit) {
+private fun Conversations(
+    app: MessagesApp, list: List<Conversation>, selected: List<Long>?,
+    onClick: (Long) -> Unit, onLongClick: (Long) -> Unit, onDelete: (Long) -> Boolean, onMark: (Conversation) -> Unit,
+) {
     val state = rememberLazyListState()
     val today = LocalDate.now()
     val first = list.first().id
@@ -161,14 +209,25 @@ private fun Conversations(app: MessagesApp, list: List<Conversation>, selected: 
     LaunchedEffect(first) { if (state.firstVisibleItemIndex <= 1) state.scrollToItem(0) }
     LazyColumn(Modifier.page(), state, WindowInsets.navigationBars.asPaddingValues()) {
         items(list, { it.id }) { conversation ->
-            ConversationRow(app, conversation, today, selected?.contains(conversation.id), { onClick(conversation.id) }, { onLongClick(conversation.id) })
+            val delete = stringResource(R.string.delete)
+            val mark = stringResource(if (conversation.unread > 0) R.string.mark_read else R.string.mark_unread)
+            SwipeRow(selected == null, delete, { onDelete(conversation.id) }, mark, { onMark(conversation) }) {
+                val actions = listOf(
+                    CustomAccessibilityAction(delete) { onDelete(conversation.id) },
+                    CustomAccessibilityAction(mark) {
+                        onMark(conversation)
+                        true
+                    },
+                )
+                ConversationRow(app, conversation, today, selected?.contains(conversation.id), actions, { onClick(conversation.id) }, { onLongClick(conversation.id) })
+            }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConversationRow(app: MessagesApp, conversation: Conversation, today: LocalDate, selected: Boolean?, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun ConversationRow(app: MessagesApp, conversation: Conversation, today: LocalDate, selected: Boolean?, actions: List<CustomAccessibilityAction>, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val isUnread = conversation.unread > 0
     val id = conversation.id.toString()
@@ -188,7 +247,7 @@ private fun ConversationRow(app: MessagesApp, conversation: Conversation, today:
     }
     Column(Modifier.fillMaxWidth()) {
         HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = colors.outlineVariant)
-        Row(react.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp), Arrangement.spacedBy(14.dp)) {
+        Row(react.semantics { if (selected == null) customActions = actions }.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp), Arrangement.spacedBy(14.dp)) {
             if (selected != null) Square(selected, Modifier.padding(top = 3.dp))
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -197,7 +256,7 @@ private fun ConversationRow(app: MessagesApp, conversation: Conversation, today:
                 )
                 Text(
                     // Line breaks would leave one word in the only line there is
-                    (conversation.draft ?: conversation.text).ifEmpty { stringResource(R.string.picture_message) }.replace('\n', ' '),
+                    (conversation.draft ?: LocalResources.current.plain(conversation.text)).ifEmpty { stringResource(R.string.picture_message) }.replace('\n', ' '),
                     color = if (isUnread) colors.onSurface else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall,
                 )
