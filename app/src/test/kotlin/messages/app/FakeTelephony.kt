@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.Telephony.Mms
 import android.provider.Telephony.MmsSms
 import android.provider.Telephony.Sms
+import androidx.core.content.FileProvider
 import java.io.File
 import org.robolectric.Robolectric
 import org.robolectric.shadows.ShadowLog
@@ -22,6 +23,8 @@ class FakeTelephony : ContentProvider() {
         fun install() {
             // The log of the app belongs into the report of a failed test
             ShadowLog.stream = System.out
+            // It remembers where the files of the app are, but each test has a folder of its own
+            FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.let { (it.get(null) as MutableMap<*, *>).clear() }
             db = SQLiteDatabase.create(null).apply {
                 execSQL("CREATE TABLE addresses (_id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT)")
                 execSQL("CREATE TABLE threads (_id INTEGER PRIMARY KEY AUTOINCREMENT, recipient_ids TEXT, date INTEGER DEFAULT 0, snippet TEXT, snippet_cs INTEGER DEFAULT 0, message_count INTEGER DEFAULT 0)")
