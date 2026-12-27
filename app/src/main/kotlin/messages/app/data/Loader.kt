@@ -67,7 +67,7 @@ class Loader(private val context: Context, private val scope: CoroutineScope, pr
         if (!begin(id)) return true
         try {
             val manager = sender.manager(waiting.sim)
-            val file = File.createTempFile("in", ".mms", folder)
+            val file = File.createTempFile("load", ".mms", folder)
             val adds = config(manager)?.getBoolean(SmsManager.MMS_CONFIG_APPEND_TRANSACTION_ID) == true
             val location = if (adds && waiting.location.endsWith("=")) waiting.location + waiting.transaction else waiting.location
             val intent = Intent(context, LoadedReceiver::class.java).setData(ContentUris.withAppendedId(Mms.CONTENT_URI, id))
@@ -119,7 +119,7 @@ class Loader(private val context: Context, private val scope: CoroutineScope, pr
         if (transaction.isEmpty()) return
         try {
             val manager = sender.manager(waiting.sim)
-            val file = File.createTempFile("out", ".mms", folder)
+            val file = File.createTempFile("confirm", ".mms", folder)
             file.writeBytes(confirmation(transaction, isLater = !isAuto))
             // Some companies want it where the message was, the others where all messages are sent
             val toPlace = isAuto && config(manager)?.getBoolean(SmsManager.MMS_CONFIG_NOTIFY_WAP_MMSC_ENABLED) == true

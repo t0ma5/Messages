@@ -9,6 +9,7 @@ import android.provider.ContactsContract
 import android.provider.Telephony.Sms
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.time.Duration
 import messages.app.data.Key
 import messages.app.data.MMS_WAITING
 import messages.app.data.Outcome
@@ -49,7 +50,8 @@ class StoreTest {
         val end = System.currentTimeMillis() + 10_000
         while (!condition()) {
             assertTrue("Took too long", System.currentTimeMillis() < end)
-            shadowOf(Looper.getMainLooper()).idle()
+            // The clock stands still in tests, and the app waits a moment before it reads the list again
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
             Thread.sleep(10)
         }
     }
