@@ -8,6 +8,9 @@ A step is done when its tests are green. Nothing is built, locally or on GitHub,
 **28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. All of it was read through by a second
 model and corrected. It builds on GitHub since 26 December and makes a signed APK. On a phone the app lock, the backup with a password and the search work. Sending and receiving were not tried yet, so no step is done. 0.1.14 is out as a test version.
 
+On an emulator with Android 11 and 17, 0.1.14 receives, also closed, after an update and after a restart. "Copy code", "Unread" and phone numbers work.
+**Sending has a bug in all versions up to 0.1.14:** messages go out, but stay at "Sending", and after 10 minutes count as "Not sent". "Try again" then sends them twice.
+
 ## Decided by the owner, 26 December 2026
 
 - MMS is received, not sent. Pictures and group messages arrive; what is written goes out as SMS.
@@ -152,9 +155,21 @@ With one, only this app can read it, so an export asks each time.
 - Android 17 (API 37) is not installed on this PC, only 34 and 36. Tests and builds run on GitHub like those of Gallery, or the SDK is
   installed first.
 
+## On an emulator
+
+`.github/workflows/emulator.yml` tries a release on Android 11 and 17, only when started by hand. It takes the APK from the releases and builds nothing.
+`.github/emulator/check.py` presses what is on the screen, as a person would, and the emulator gets made-up SMS: updating, receiving, "Copy code", "Reply", unread ones, phone
+numbers, sending, airplane mode, a restart. The table with the results is on the page of the run, the pictures are below it.
+
+```
+gh workflow run emulator.yml -R t0ma5/Messages --ref main
+```
+
+Run it after each release that changes sending, receiving or notifications, before the release is called more than a test version.
+
 ## Only a real phone can show
 
-- Sending and receiving at all, two SIMs, delivery reports.
+- Sending and receiving with a phone company, two SIMs, delivery reports.
 - MMS with your phone company, and whether one arrives twice.
 - "Allow restricted settings", and what Samsung or Xiaomi do to notifications.
 - The app lock with a real finger, and what the list of recent apps shows.

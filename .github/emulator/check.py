@@ -111,10 +111,10 @@ def press(words, seconds=20, whole=True):
 
 
 def write(text):
-    # "input" takes %s for a space
-    shell("input text '" + text.replace(" ", "%s") + "'", timeout=120)
-    # A long one is still being typed when "input" is done
-    see(text, 60)
+    # In pieces: Android loses the end of a long one. "input" takes %s for a space.
+    for at in range(0, len(text), 30):
+        shell("input text '" + text[at:at + 30].replace(" ", "%s") + "'")
+        see(text[:at + 30].strip())
 
 
 def key(code):
