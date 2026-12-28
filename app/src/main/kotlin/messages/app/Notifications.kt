@@ -45,6 +45,10 @@ class Notifications(private val app: MessagesApp) {
         val isGroup = people.size > 1
         val unread = app.store.unreadMessages(thread, isGroup)
         val newest = unread.lastOrNull() ?: return
+        if (app.settings.lock) {
+            show(thread.toString(), locked(thread, newest.date).build())
+            return
+        }
         val names = people.associateWith { app.contacts.nameNow(it) ?: readable(it) }
         val title = names.values.joinToString()
 
@@ -64,8 +68,13 @@ class Notifications(private val app: MessagesApp) {
         val address = people.singleOrNull()
         if (address != null && canAnswer(address)) builder.addAction(reply(thread, address))
         builder.addAction(action(R.string.mark_read, intent(NotificationReceiver.READ, thread), thread, NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ))
-        show(thread.toString(), builder.build())
+        // The app lock may have been turned on meanwhile
+        show(thread.toString(), if (app.settings.lock) locked(thread, newest.date).build() else builder.build())
     }
+
+    // Not from whom, and no buttons: they would work without unlocking
+    private fun locked(thread: Long, date: Long) =
+        builder(MESSAGES, thread).setContentTitle(app.getString(R.string.new_message_arrived)).setCategory(NotificationCompat.CATEGORY_MESSAGE).setWhen(date)
 
     private fun shown(message: Message) = when {
         message.isWaiting -> listOf(app.getString(if (message.isGone) R.string.picture_gone else R.string.picture_waiting), message.text).filter { it.isNotEmpty() }.joinToString(": ")
@@ -74,22 +83,29 @@ class Notifications(private val app: MessagesApp) {
     }
 
     fun notSent(message: Message) {
+        if (app.settings.lock) {
+            show("problem ${message.thread}", lockedProblem(message.thread).build())
+            return
+        }
         val name = app.contacts.nameNow(message.address) ?: readable(message.address)
         problem("problem ${message.thread}", message.thread, app.getString(R.string.not_sent_to, name), message.text)
     }
 
-    // An answer that Android didn't take
+    private fun lockedProblem(thread: Long?) = builder(PROBLEMS, thread).setContentTitle(app.getString(R.string.one_not_sent))
+
+    // An answer that Android didn't take. Its words are nowhere else, so they are shown even if the app is locked.
     fun unsent(thread: Long, address: String, text: String) {
         cancel(thread)
-        problem("problem $thread", thread, app.getString(R.string.not_sent_to, app.contacts.nameNow(address) ?: readable(address)), text)
+        problem("unsent ${System.nanoTime()}", thread, app.getString(R.string.not_sent_to, app.contacts.nameNow(address) ?: readable(address)), text, isOnlyCopy = true)
     }
 
-    // A message that arrived but couldn't be saved. Each one stays for itself.
+    // A message that arrived but couldn't be saved. Each one stays for itself. Shown even if the app is locked, as above.
     fun unsaved(address: String, text: String) =
-        problem("unsaved ${System.nanoTime()}", null, app.getString(R.string.not_saved_from, app.contacts.nameNow(address) ?: readable(address)), text)
+        problem("unsaved ${System.nanoTime()}", null, app.getString(R.string.not_saved_from, app.contacts.nameNow(address) ?: readable(address)), text, isOnlyCopy = true)
 
-    private fun problem(tag: String, thread: Long?, title: String, text: String) =
-        show(tag, builder(PROBLEMS, thread).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).build())
+    // isOnlyCopy: opening it doesn't take it away, only the user does
+    private fun problem(tag: String, thread: Long?, title: String, text: String, isOnlyCopy: Boolean = false) =
+        show(tag, builder(PROBLEMS, thread).setAutoCancel(!isOnlyCopy).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).build())
 
     fun cancel(thread: Long) = manager.cancel(thread.toString(), 0)
 
@@ -97,6 +113,16 @@ class Notifications(private val app: MessagesApp) {
     fun opened(thread: Long) {
         cancel(thread)
         manager.cancel("problem $thread", 0)
+    }
+
+    // The app lock was turned on: what is there already tells too much. Something is still waiting, so it only loses its words, without a sound.
+    fun hide() {
+        for (shown in manager.activeNotifications) {
+            val tag = shown.tag ?: continue
+            val thread = tag.removePrefix("problem ").toLongOrNull() ?: continue
+            val builder = if (tag.startsWith("problem ")) lockedProblem(thread) else locked(thread, shown.notification.`when`)
+            show(tag, builder.setSilent(true).build())
+        }
     }
 
     @SuppressLint("MissingPermission")

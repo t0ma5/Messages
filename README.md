@@ -16,11 +16,13 @@ Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. N
 - **Notifications**: answer, mark as read, and copy a login code with one press.
 - **Unknown senders**, if you turn it on: who is not in your contacts and never got a message from you goes to a list of their own, without notifications. Login codes are still shown.
 - **Reactions of iPhones** are shown as "👍 to: See you at six" instead of 'Liked "See you at six"'. English ones only.
-- **Search** in all conversations or in one.
+- **Search** in all conversations or in one. "jose" finds "José" too, and the other way round.
 - **Delete with undo** for 5 seconds. After that a message is gone for good.
 - **Block** numbers with the list of the phone.
-- **Automatic backup**, if you choose a folder: once a day if messages came or went. The newest 5 files stay. They are not encrypted.
-- **Export and import**: writes a JSON file that some other SMS apps can read too, and reads that and the XML of SMS Backup & Restore. The file is not encrypted.
+- **App lock**, if you turn it on: asks for your fingerprint, face or PIN after a minute in the background. Notifications then only say that there is a message, without "Reply" and "Copy code".
+- **Automatic backup**, if you choose a folder: once a day if messages came or went. The newest 5 files stay.
+- **Password for backups**, if you set one: encrypts the automatic backups from then on, and exports if you like (AES-256). If you forget it, nobody can open those files any more. Without a password everyone who has a file can read it.
+- **Export and import**: writes a JSON file that some other SMS apps can read too, and reads that and the XML of SMS Backup & Restore. A file with a password can only be read by this app.
 - **Links** open only after you have seen the whole address.
 
 Messages stay in Android's own store. Changing to this app or away from it loses nothing.

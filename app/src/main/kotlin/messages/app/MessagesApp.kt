@@ -46,6 +46,8 @@ class MessagesApp : Application() {
         private set
     lateinit var notifications: Notifications
         private set
+    lateinit var lock: AppLock
+        private set
 
     // The conversation on the screen right now: what arrives there needs no notification
     @Volatile
@@ -64,7 +66,7 @@ class MessagesApp : Application() {
         contacts = Contacts(this, scope)
         library = Library(this, scope, store, contacts, settings)
         sender = Sender(this, store, settings)
-        backup = Backup(this, scope, store, library, sender)
+        backup = Backup(this, scope, store, library, sender, settings)
         autoBackup = AutoBackup(this, settings, store, backup)
         loader = Loader(this, scope, store, sender)
         loader.onForgotten = { id ->
@@ -77,6 +79,8 @@ class MessagesApp : Application() {
             }
         }
         notifications = Notifications(this)
+        lock = AppLock(this, settings)
+        registerActivityLifecycleCallbacks(lock)
         val started = System.currentTimeMillis()
         scope.launch(Dispatchers.IO) {
             // Copies that were made for other apps

@@ -10,6 +10,8 @@ import android.provider.Telephony.Sms
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Duration
+import kotlinx.coroutines.runBlocking
+import messages.app.data.BackupResult
 import messages.app.data.Key
 import messages.app.data.MMS_WAITING
 import messages.app.data.Outcome
@@ -95,6 +97,16 @@ class StoreTest {
         assertEquals(setOf("Äiti soitti", "It is äiti"), app.store.find("äiti", null).map { it.message.text }.toSet())
         assertEquals(listOf("100% sure"), app.store.find("100%", null).map { it.message.text })
         assertTrue(app.store.find("äiti", FakeTelephony.threadOf(listOf(BEN))).single().message.key.isMms)
+        // With or without the accents, on either side
+        assertEquals(2, app.store.find("AITI", null).size)
+        FakeTelephony.sms(ANNA, "Jose [came] *late*?", now)
+        for (words in listOf("josé", "[came]", "*late*?")) assertEquals(1, app.store.find(words, null).size)
+        assertTrue(app.store.find("came*", null).isEmpty())
+        // The accent as a sign of its own
+        FakeTelephony.sms(BEN, "Jose\u0301 Maria", now)
+        assertEquals(1, app.store.find("jose maria", null).size)
+        // Nobody waits for it any more
+        assertTrue(app.store.find("aiti", null) { false }.isEmpty())
     }
 
     @Test
@@ -322,6 +334,68 @@ class StoreTest {
     }
 
     @Test
+    fun `a file with a password`() {
+        FakeTelephony.sms(ANNA, "Very secret", now - 5000)
+        app.autoBackup.setPassword("correct horsé ")
+        val file = File(app.cacheDir, "test.backup").apply { createNewFile() }
+        val uri = Uri.fromFile(file)
+        assertEquals(Outcome(false, 1), run { app.backup.save(uri, isSealed = true) })
+        assertFalse(file.readBytes().toString(Charsets.ISO_8859_1).contains("secret"))
+        // The password itself is not kept
+        assertFalse("horse" in app.settings.backupKey)
+        // This phone needs no password for its own files
+        assertEquals(Outcome(true, 0, known = 1), run { app.backup.load(uri) })
+
+        // Another phone
+        app.autoBackup.setPassword(null)
+        FakeTelephony.db.delete("sms", null, null)
+        app.backup.load(uri)
+        waitFor { app.backup.asks != null && app.backup.progress == null }
+        assertNull(app.backup.asks!!.tried)
+        app.backup.load(uri, "wrong horse")
+        waitFor { app.backup.asks?.tried == "wrong horse" && app.backup.progress == null }
+        assertNull(app.backup.outcome)
+        assertEquals(0, FakeTelephony.count("sms"))
+        // The accent as a sign of its own
+        assertEquals(Outcome(true, 1), run { app.backup.load(uri, "correct horse\u0301") })
+        assertNull(app.backup.asks)
+    }
+
+    @Test
+    fun `automatic backup into a folder, without and with a password`() {
+        fun backUp(always: Boolean = false) = runBlocking { app.autoBackup.run(always) }
+        FakeTelephony.sms(ANNA, "Very secret", now - 5000)
+        FakeFolder.install()
+        app.settings.backupFolder = FakeFolder.TREE
+        assertEquals(BackupResult.DONE, backUp())
+        val open = FakeFolder.files.entries.single()
+        assertTrue(open.key.endsWith(".json"))
+        assertTrue("Very secret" in open.value.readText())
+        // Nothing has changed
+        backUp()
+        assertEquals(1, FakeFolder.files.size)
+
+        // The next one comes although no message did
+        app.autoBackup.setPassword("correct horse")
+        assertEquals(BackupResult.DONE, backUp())
+        val sealed = FakeFolder.files.entries.single { it.key.endsWith(".backup") }
+        assertEquals("application/octet-stream", FakeFolder.types[sealed.key])
+        assertFalse("secret" in sealed.value.readText(Charsets.ISO_8859_1))
+        assertEquals(2, FakeFolder.files.size)
+        assertFalse(app.settings.backupFailed)
+        // Nothing readable is left behind on the way
+        assertTrue(app.cacheDir.listFiles().orEmpty().none { it.name.startsWith("backup") })
+
+        FakeTelephony.db.delete("sms", null, null)
+        assertEquals(Outcome(true, 1), run { app.backup.load(Uri.fromFile(sealed.value)) })
+
+        // Never without a password because the key is damaged
+        app.settings.backupKey = "x"
+        assertEquals(BackupResult.FAILED, backUp(always = true))
+        assertEquals(2, FakeFolder.files.size)
+    }
+
+    @Test
     fun `the XML of other apps, and files that are none`() {
         val file = File(app.cacheDir, "backup.xml")
         file.writeText(
@@ -350,5 +424,12 @@ class StoreTest {
         assertEquals(200, app.store.messages(1, 200, false).messages.size)
         assertTrue("Reading one page must not depend on how many there are", System.nanoTime() - begin < 2_000_000_000)
         assertEquals(Key(false, 1), app.store.messages(1, 1, false).messages.single().key)
+        // The slowest search: nothing is found, and every text has other letters in it
+        FakeTelephony.db.execSQL("UPDATE sms SET body = body || ' hyvää yötä, nähdään huomenna taas samassa paikassa kello kuusi'")
+        val asked = System.nanoTime()
+        assertTrue(app.store.find("zebra", null).isEmpty())
+        val took = (System.nanoTime() - asked) / 1_000_000
+        println("Search in 50,000 messages: $took ms")
+        assertTrue("Search took $took ms", took < 3_000)
     }
 }

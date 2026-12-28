@@ -15,6 +15,8 @@ import messages.app.data.findCode
 import messages.app.data.findLinks
 import messages.app.data.findReaction
 import messages.app.data.parseNotice
+import messages.app.data.places
+import messages.app.data.simple
 import messages.app.data.tooOld
 import messages.app.ui.dayName
 import messages.app.ui.shortTime
@@ -63,7 +65,28 @@ class WordsTest {
     }
 
     @Test
-    fun `search words mean themselves`() = assertEquals("100\\% a\\_b \\\\", escapeLike("100% a_b \\"))
+    fun `search signs mean themselves`() {
+        assertEquals("100\\% a\\_b \\\\", escapeLike("100% a_b \\"))
+        assertEquals("", simple("\u0301"))
+        assertEquals("o o", simple("Ǿ ø"))
+    }
+
+    @Test
+    fun `letters with and without accents are the same`() {
+        fun found(text: String, words: String) = places(text, words).map { text.substring(it) }
+        assertEquals(listOf("José"), found("Hi José", "jose"))
+        assertEquals(listOf("Jose"), found("Hi Jose", "José"))
+        // The accent as a sign of its own belongs to the letter before it
+        assertEquals(listOf("Jose\u0301"), found("Jose\u0301 is here", "jose"))
+        assertEquals(listOf("Äi", "äi"), found("Äiti, äiti", "ai"))
+        assertEquals(listOf("Łód"), found("Łódź", "lod"))
+        assertEquals(listOf("Ёл"), found("Ёлка", "ел"))
+        // In Japanese it is another letter
+        assertTrue(found("が", "か").isEmpty())
+        assertEquals(listOf("각"), found("😀각", "각"))
+        assertTrue(found("abc", "abcd").isEmpty())
+        assertTrue(found("abc", "").isEmpty())
+    }
 
     @Test
     fun `names can't be answered`() {
@@ -130,6 +153,11 @@ class WordsTest {
         val files = (1..7).map { Stored(name(it), "$it") } + Stored("messages-backup-old.json", "a") + Stored("photo.jpg", "b")
         val made = files.map { it.name }.toSet()
         assertEquals(setOf("1", "2"), tooOld(files, made, files[6]).map { it.id }.toSet())
+        // With a password now, and a storage app that adds an ending
+        val sealed = Stored("messages-backup-2026-12-08-101500.backup", "8")
+        val renamed = Stored("messages-backup-2026-12-08-101500.backup.bin", "9")
+        assertTrue(renamed.isSame(sealed))
+        assertEquals(setOf("1", "2", "3"), tooOld(files + renamed, made + sealed.name, sealed).map { it.id }.toSet())
         // Another phone uses the same folder
         assertTrue(tooOld(files, setOf(name(7)), files[6]).isEmpty())
         // The clock was wrong

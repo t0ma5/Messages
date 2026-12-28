@@ -38,23 +38,31 @@ data class Progress(val isImport: Boolean, val count: Int, val part: Float)
 // skipped: picture messages in an XML file. known: they were there already.
 data class Outcome(val isImport: Boolean, val done: Int, val known: Int = 0, val skipped: Int = 0, val failed: Int = 0, val isBroken: Boolean = false, val isCancelled: Boolean = false)
 
+// tried: the wrong password, null before the first try
+class Asks(val uri: Uri, val tried: String?)
+
 // One at a time. Goes on when the page is left.
-class Backup(private val context: Context, private val scope: CoroutineScope, private val store: Store, private val library: Library, private val sender: Sender) {
+class Backup(private val context: Context, private val scope: CoroutineScope, private val store: Store, private val library: Library, private val sender: Sender, private val settings: Settings) {
     var progress by mutableStateOf<Progress?>(null)
         private set
 
     // What came of it, until it was shown
     var outcome by mutableStateOf<Outcome?>(null)
+
+    // This file can't be read without its password
+    var asks by mutableStateOf<Asks?>(null)
     private var job: Job? = null
 
     fun cancel() {
         job?.cancel()
     }
 
-    fun save(uri: Uri) = start(false) { count ->
-        val writer = Exporter(context) { done, part -> count(done, part) }
+    // isSealed: with the password from the settings
+    fun save(uri: Uri, isSealed: Boolean = false) = start(false) { count ->
         var isDone = false
         try {
+            val key = if (isSealed) checkNotNull(BackupKey.read(settings.backupKey)) { "No password" } else null
+            val writer = Exporter(context, key) { done, part -> count(done, part) }
             val failed = writer.write(uri)
             isDone = true
             Outcome(false, writer.done, failed = failed)
@@ -64,21 +72,25 @@ class Backup(private val context: Context, private val scope: CoroutineScope, pr
         }
     }
 
-    fun load(uri: Uri) = start(true) { count ->
+    fun load(uri: Uri, password: String? = null) = start(true) { count ->
         val reader = Importer(context, store, sender) { done, part -> count(done, part) }
         library.isPaused = true
         try {
-            reader.read(uri)
+            reader.read(uri, { BackupKey.read(settings.backupKey) }, password)
+            reader.outcome()
+        } catch (_: NeedsPassword) {
+            asks = Asks(uri, password)
+            null
         } finally {
             if (reader.done > 0) store.repairDates()
             library.isPaused = false
         }
-        reader.outcome()
     }
 
-    private fun start(isImport: Boolean, work: suspend ((Int, Float) -> Unit) -> Outcome) {
+    private fun start(isImport: Boolean, work: suspend ((Int, Float) -> Unit) -> Outcome?) {
         if (job?.isActive == true) return
         outcome = null
+        asks = null
         progress = Progress(isImport, 0, 0f)
         var last = 0
         job = scope.launch {
@@ -130,7 +142,8 @@ private const val WHOLE_MMS = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_RECEIVED)
 // Android keeps these as text, everything else as a file. A contact card ("text/x-vcard") is a file too.
 internal fun isText(type: String) = type.lowercase() in setOf("text/plain", "text/html", "application/smil")
 
-internal class Exporter(context: Context, private val onCount: (Int, Float) -> Unit = { _, _ -> }) {
+// key: null writes a file that everyone can read
+internal class Exporter(context: Context, private val key: BackupKey?, private val onCount: (Int, Float) -> Unit = { _, _ -> }) {
     private val resolver = context.contentResolver
     private var total = 0
     var done = 0
@@ -142,7 +155,8 @@ internal class Exporter(context: Context, private val onCount: (Int, Float) -> U
         total = count(Sms.CONTENT_URI, null) + count(Mms.CONTENT_URI, WHOLE_MMS)
         // "wt": what was in the file before must not stay at its end
         val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("No file")
-        JsonWriter(stream.bufferedWriter()).use { json ->
+        val file = if (key == null) stream else SealedOutput(stream, key)
+        JsonWriter(file.bufferedWriter()).use { json ->
             json.beginArray()
             resolver.query(Sms.CONTENT_URI, smsColumns, null, null, "${Sms.DATE} ASC")?.use { row ->
                 while (row.moveToNext()) {
@@ -273,18 +287,19 @@ private class Importer(context: Context, private val store: Store, private val s
 
     fun outcome() = Outcome(true, done, known, skipped, failed)
 
-    suspend fun read(uri: Uri) {
+    suspend fun read(uri: Uri, own: () -> BackupKey?, password: String?) {
         size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0
-        val stream = BufferedInputStream(Counting(resolver.openInputStream(uri) ?: throw IOException("No file")))
-        stream.use {
-            when (firstLetter(it)) {
+        val file = BufferedInputStream(Counting(resolver.openInputStream(uri) ?: throw IOException("No file")))
+        file.use {
+            val stream = if (isSealed(it)) BufferedInputStream(unseal(it, own(), password)) else it
+            when (firstLetter(stream)) {
                 '[' -> {
                     remember()
-                    json(it)
+                    json(stream)
                 }
                 '<' -> {
                     remember()
-                    xml(it)
+                    xml(stream)
                 }
                 else -> throw IOException("Not a backup")
             }

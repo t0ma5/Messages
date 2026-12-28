@@ -132,9 +132,12 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
     // On the screen: no notifications for it, and what is there counts as read
     var isOnScreen by remember { mutableStateOf(false) }
     LifecycleResumeEffect(thread) {
-        app.openThread = thread
-        isOnScreen = true
-        app.notifications.opened(thread)
+        // Locked: this page is about to go away, and nobody sees it
+        if (!app.lock.isLocked) {
+            app.openThread = thread
+            isOnScreen = true
+            app.notifications.opened(thread)
+        }
         onPauseOrDispose {
             isOnScreen = false
             if (app.openThread == thread) app.openThread = null

@@ -5,8 +5,8 @@ English only, dark by default. No internet permission, no Google Play services, 
 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
-**28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. The older parts were read through by a second
-model and corrected on 27 December. It builds on GitHub since 26 December and makes a signed APK. Nothing was tried on a phone yet, so no step is done. 0.1.8 is out as a test version.
+**28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. All of it was read through by a second
+model and corrected. It builds on GitHub since 26 December and makes a signed APK. Nothing was tried on a phone yet, so no step is done. 0.1.11 is out as a test version.
 
 ## Decided by the owner, 26 December 2026
 
@@ -31,6 +31,19 @@ model and corrected on 27 December. It builds on GitHub since 26 December and ma
 - **Automatic backup** once a day if messages came or went, with Android's `JobScheduler` (WorkManager would bring a network permission along).
   The same file as the export. The newest 5 that this phone made stay. A new file is complete before an old one is removed. An empty store writes nothing.
 - **Search** marks the word in names too: the rest of the name turns quiet.
+
+The same day, after 0.1.11:
+
+- **Password for backups**, none at first. It counts for the automatic backup, and for an export if one wants to. One field, and what is typed can be
+  seen: a mistake would lock the files for good. At least 8 characters. The phone keeps a key made from it, not the password, so it can write the daily file and read its
+  own files without asking. The files that are there when it is set stay as they are, until 5 newer ones have pushed them out: nothing is deleted
+  early. The format is described at the top of `Sealed.kt`.
+- **App lock**, off at first, taken over from Gallery: fingerprint, face or PIN after a minute in the background, and after each new start. The list of recent apps
+  shows no picture. Notifications say "New message" or "A message was not sent" and nothing else, without buttons, because those work without unlocking. The only ones that still show their words
+  are about messages that couldn't be saved: the words are nowhere else. It is no encryption, other apps that may read SMS still can.
+- **Search without accents**, in names and messages, for Latin, Greek and Cyrillic letters. SQLite looks through everything for the plain letters, which is
+  fast. Only texts with other letters than those of English are read by the app and compared there. Leaving it all to SQLite's `GLOB` was the first idea, and 20 to 100 times slower.
+- **Contacts missing**: the app doesn't stop any more on a phone where the storage of the contacts is missing or turned off. Found by reading, not seen on a phone.
 
 Taken over from Gallery and Contacts, not asked again: the name of the package, Android 11 and up, new code instead of a fork,
 AGPL-3.0, tests on GitHub.
@@ -63,7 +76,7 @@ AGPL-3.0, tests on GitHub.
 | New message | Name or number, contacts below while typing. Several people: each gets an SMS of their own, and the page says so |
 | Group message (MMS) | The name of the sender above each message. Instead of the field: "Write to one person", as an answer to all would be an MMS |
 | Unknown senders | Like the list of messages. Only if turned on |
-| Settings | Notifications (opens Android's page, also for the lock screen), wait before sending, unknown senders apart, delivery reports, blocked numbers, light theme, automatic backup, export, import, updates, licences, source |
+| Settings | Notifications (opens Android's page, also for the lock screen), wait before sending, unknown senders apart, delivery reports, blocked numbers, app lock, light theme, automatic backup, password for backups, export, import, updates, licences, source |
 
 Main menu: Select, Archive, Unknown senders (if turned on), Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
 Long press on a message: Copy, Select text, Share, Details, Delete.
@@ -112,7 +125,8 @@ hours from most apps, but the SMS app is excepted.
 They can't be looked at later. A folder for them would need a list of its own.
 
 **Export** writes a JSON file, with MMS, that some other SMS apps can read too. Import reads that and the XML of "SMS Backup &
-Restore". The same file imported twice doesn't make everything double. The file is not encrypted: "Everyone who has the file can read it."
+Restore". The same file imported twice doesn't make everything double. Without a password it is not encrypted: "Everyone who has the file can read it."
+With one, only this app can read it, so an export asks each time.
 
 ## Technology
 
@@ -120,7 +134,7 @@ Restore". The same file imported twice doesn't make everything double. The file 
 - Added: nothing. Pictures are decoded by Android, videos and sound open in another app.
 - No native code, so one APK runs on arm64 without being split.
 - Permissions: read, send and receive SMS, receive MMS, read contacts (optional), phone state (for two SIMs), notifications, and after a
-  reboot (only so that the daily backup goes on). No exact alarms, no calls.
+  reboot (only so that the daily backup goes on), fingerprint (for the app lock). No exact alarms, no calls.
 - `ui/` comes from the design skill. `data/` has one file each for reading, sending, receiving, MMS, files and settings.
 - Tests with Robolectric and a pretend message store, screenshots in dark and light, at normal and largest font, 360 dp wide.
   Must hold: 50,000 messages scroll smoothly, broken MMS files don't crash, export and import give the same messages back.
@@ -132,6 +146,7 @@ Restore". The same file imported twice doesn't make everything double. The file 
 - Sending and receiving at all, two SIMs, delivery reports.
 - MMS with your phone company, and whether one arrives twice.
 - "Allow restricted settings", and what Samsung or Xiaomi do to notifications.
+- The app lock with a real finger, and what the list of recent apps shows.
 
 ## What other SMS apps have
 
@@ -151,7 +166,8 @@ Restore". The same file imported twice doesn't make everything double. The file 
 | Scheduled messages | later |
 | Automatic backup | yes |
 | Bin | no, by decision |
-| App lock | later. Gallery has one that can be used here |
+| App lock | yes, a setting |
+| Encrypted backup | yes, with a password |
 | Colors, icon colors, font size, date format, send with Enter, character counter, message size limit | no. Font size follows Android |
 | Languages | English first, all texts are in `strings.xml` |
 

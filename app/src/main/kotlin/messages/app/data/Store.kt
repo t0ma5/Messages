@@ -276,16 +276,31 @@ class Store(private val context: Context) {
         resolver.rows(Mms.Addr.getAddrUriForMessage("$mms"), arrayOf(Mms.Addr.ADDRESS), "${Mms.Addr.TYPE} = $MMS_FROM") { it.text(0) }
             .firstOrNull { it != MMS_SELF }.orEmpty()
 
-    fun find(words: String, thread: Long?): List<Found> {
-        // SQLite only knows that A and a are the same letter, not Ä and ä
-        val patterns = listOf(words, words.lowercase(), words.uppercase(), words.lowercase().replaceFirstChar { it.uppercase() }).distinct().map { "%${escapeLike(it)}%" }
+    // isWanted: false once something else is looked for
+    fun find(words: String, thread: Long?, isWanted: () -> Boolean = { true }): List<Found> {
+        val simple = simple(words)
+        if (simple.isEmpty()) return emptyList()
         val inThread = if (thread == null) "" else " AND thread_id = $thread"
-        fun like(column: String) = patterns.joinToString(" OR ", "(", ")") { "$column LIKE ? ESCAPE '\\'" }
-        val sms = sms("${like(Sms.BODY)} AND ${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}$inThread", patterns.toTypedArray(), "${Sms.DATE} DESC LIMIT $MAX_FOUND")
-        val withText = resolver.rows(Mms.Part.CONTENT_URI, arrayOf(Mms.Part.MSG_ID), "${Mms.Part.CONTENT_TYPE} = 'text/plain' AND ${like(Mms.Part.TEXT)}", patterns.toTypedArray()) { it.getLong(0) }
-        val mms = withText.distinct().chunked(CHUNK).flatMap { mms("${Mms._ID} IN (${it.joinToString()})$inThread", null, null, withSender = false) }
+        val sms = found(Sms.CONTENT_URI, Sms._ID, Sms.BODY, "${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}$inThread", "${Sms.DATE} DESC", simple, MAX_FOUND, isWanted)
+            .chunked(CHUNK).flatMap { sms("${Sms._ID} IN (${it.joinToString()})", null, null) }
+        val mms = found(Mms.Part.CONTENT_URI, Mms.Part.MSG_ID, Mms.Part.TEXT, "${Mms.Part.CONTENT_TYPE} = 'text/plain'", null, simple, Int.MAX_VALUE, isWanted)
+            .chunked(CHUNK).flatMap { mms("${Mms._ID} IN (${it.joinToString()})$inThread", null, null, withSender = false) }
         val addresses = HashMap<Long, List<String>>()
         return (sms + mms).sortedByDescending { it.date }.take(MAX_FOUND).map { Found(it, addresses.getOrPut(it.thread) { addressesOf(it.thread) }) }
+    }
+
+    // SQLite is fast, but only knows that A and a are the same letter. So it looks through everything, and the app itself through
+    // the texts that have other letters than those of English.
+    private fun found(uri: Uri, id: String, text: String, where: String, order: String?, simple: String, most: Int, isWanted: () -> Boolean): Set<Long> {
+        val limit = if (most == Int.MAX_VALUE) "" else " LIMIT $most"
+        val found = LinkedHashSet(resolver.rows(uri, arrayOf(id), "$where AND $text LIKE ? ESCAPE '\\'", arrayOf("%${escapeLike(simple)}%"), order?.plus(limit)) { it.getLong(0) })
+        var more = 0
+        resolver.query(uri, arrayOf(id, text), "$where AND $text GLOB ?", arrayOf(OTHER_LETTERS), order)?.use {
+            while (more < most && isWanted() && it.moveToNext()) {
+                if (places(it.text(1), simple).isNotEmpty() && found.add(it.getLong(0))) more++
+            }
+        }
+        return found
     }
 
     fun markRead(thread: Long) {
@@ -531,6 +546,9 @@ const val UNKNOWN_SENDER = "Unknown"
 
 // % and _ mean "anything" to SQLite
 fun escapeLike(words: String) = words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+// For GLOB: something in it that is not one of the 127 signs of ASCII
+private const val OTHER_LETTERS = "*[^\u0001-\u007F]*"
 
 // Subjects of MMS are kept as if each byte was a letter
 fun decode(text: String, charset: Int): String = if (charset == MMS_UTF8) String(text.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8) else text

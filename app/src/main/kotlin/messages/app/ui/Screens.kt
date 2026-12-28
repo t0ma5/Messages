@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LifecycleStartEffect
 import messages.app.MessagesApp
 import messages.app.R
@@ -78,7 +79,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
 )
 
 @Composable
-fun AppScreens(app: MessagesApp, start: Start?) {
+fun AppScreens(app: MessagesApp, start: Start?, onStarted: (Start) -> Unit) {
     val access = rememberAccess(app)
     val messages = rememberMessages()
     val resources = LocalResources.current
@@ -116,6 +117,7 @@ fun AppScreens(app: MessagesApp, start: Start?) {
             else -> Place.New(to, start.request?.text.orEmpty())
         }
         change(listOf(Place.Home, place))
+        onStarted(start)
     }
 
     // The app is left: "Undo" can't be pressed any more
@@ -133,6 +135,14 @@ fun AppScreens(app: MessagesApp, start: Start?) {
             messages.show(resources.tell(outcome))
             app.backup.outcome = null
         }
+    }
+
+    app.backup.asks?.let { asks ->
+        PasswordBox(
+            stringResource(R.string.import_password), null, stringResource(R.string.open),
+            onCancel = { app.backup.asks = null },
+            tried = asks.tried,
+        ) { app.backup.load(asks.uri, it) }
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {

@@ -37,9 +37,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import messages.app.MessagesApp
 import messages.app.R
 import messages.app.data.Found
+import messages.app.data.places
 
 @Composable
 fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () -> Unit) {
@@ -54,7 +56,8 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
         }
         // Not for each letter of someone who types fast
         delay(150)
-        val read = io { app.store.find(asked, thread) }.orEmpty()
+        val job = coroutineContext.job
+        val read = io { app.store.find(asked, thread) { job.isActive } }.orEmpty()
         app.contacts.load(read.flatMap { it.addresses })
         found = read
     }
@@ -63,7 +66,7 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
         val number = asked.filter { it.isDigit() }
         app.library.all.orEmpty().filter { conversation ->
             conversation.addresses.any { address ->
-                app.contacts.name(address).contains(asked, ignoreCase = true) || (number.length >= 3 && address.filter { it.isDigit() }.contains(number))
+                places(app.contacts.name(address), asked).isNotEmpty() || (number.length >= 3 && address.filter { it.isDigit() }.contains(number))
             }
         }
     }
@@ -118,7 +121,7 @@ private fun Name(name: String, words: String, look: SpanStyle, lines: Int) {
     val colors = MaterialTheme.colorScheme
     Text(
         remember(name, words, look) { marked(name, words, look) },
-        color = if (name.contains(words, ignoreCase = true)) colors.onSurfaceVariant else colors.onSurface,
+        color = if (places(name, words).isNotEmpty()) colors.onSurfaceVariant else colors.onSurface,
         maxLines = lines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
     )
 }
@@ -126,19 +129,17 @@ private fun Name(name: String, words: String, look: SpanStyle, lines: Int) {
 // The part of the text around the first place
 private fun around(text: String, words: String): String {
     val line = text.replace('\n', ' ')
-    val first = line.indexOf(words, ignoreCase = true)
+    val first = places(line, words).firstOrNull()?.first ?: 0
     return if (first > 40) "…" + line.substring(first - 30) else line
 }
 
 // All places in it marked
 private fun marked(text: String, words: String, look: SpanStyle): AnnotatedString = buildAnnotatedString {
     var at = 0
-    while (true) {
-        val next = text.indexOf(words, at, ignoreCase = true)
-        if (next < 0) break
-        append(text.substring(at, next))
-        withStyle(look) { append(text.substring(next, next + words.length)) }
-        at = next + words.length
+    for (place in places(text, words)) {
+        append(text.substring(at, place.first))
+        withStyle(look) { append(text.substring(place)) }
+        at = place.last + 1
     }
     append(text.substring(at))
 }

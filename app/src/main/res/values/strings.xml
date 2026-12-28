@@ -145,9 +145,19 @@
     <string name="reply">Reply</string>
     <string name="copy_code">Copy code</string>
     <string name="not_sent_to">Not sent to %s</string>
+    <string name="one_not_sent">A message was not sent</string>
     <string name="not_saved_from">Not saved, from %s. The phone may be full.</string>
 
     <!-- Settings -->
+    <string name="privacy">Privacy</string>
+    <string name="app_lock">App lock</string>
+    <string name="app_lock_note">Asks for your fingerprint, face or PIN after a minute in the background. Notifications then only say that there is a message, without \"Reply\" and \"Copy code\".</string>
+    <string name="lock_on">The app locks after a minute in the background</string>
+    <string name="lock_off">App lock is off</string>
+    <string name="lock_impossible">Set a screen lock on this phone first</string>
+    <string name="unlock_title">Unlock Messages</string>
+    <string name="locked">Locked</string>
+    <string name="unlock">Unlock</string>
     <string name="look">Look</string>
     <string name="light_theme">Light theme</string>
     <string name="messages">Messages</string>
@@ -163,7 +173,7 @@
     <string name="blocked_note">The list of the phone, also used for calls</string>
     <string name="backup">Backup</string>
     <string name="backup_on">Automatic backup</string>
-    <string name="backup_on_note">Once a day in a folder you choose, if messages came or went. The newest 5 files stay. Everyone who has a file can read it.</string>
+    <string name="backup_on_note">Once a day in a folder you choose, if messages came or went. The newest 5 files stay.</string>
     <string name="backup_folder">Backup folder</string>
     <string name="backup_now">Back up now</string>
     <string name="backup_never">No backup yet</string>
@@ -173,9 +183,28 @@
     <string name="backup_done">Your messages are backed up</string>
     <string name="backup_busy">Messages are being imported. Try again after that.</string>
     <string name="backup_failed">The last backup failed. Maybe the folder is gone, or full.</string>
+    <string name="backup_password">Password for backups</string>
+    <string name="password_off">Off. Everyone who has a backup file can read it.</string>
+    <string name="password_on">On. New files can only be opened with it.</string>
+    <string name="password_busy">Just a moment</string>
+    <string name="password_text">Write it down in a safe place. If you forget it, nobody can open these files any more. Files that are there already stay as they are.</string>
+    <string name="password_change_text">A new password only counts for new files. The older ones still need the password they were made with.</string>
+    <string name="password">Password</string>
+    <plurals name="password_short">
+        <item quantity="one">At least %d character</item>
+        <item quantity="other">At least %d characters</item>
+    </plurals>
+    <string name="set_password">Set password</string>
+    <string name="remove">Remove</string>
+    <string name="password_set">New backups need the password</string>
+    <string name="password_removed">New backups have no password</string>
     <string name="files">Files</string>
     <string name="export_messages">Export messages</string>
     <string name="export_note">Everyone who has the file can read it.</string>
+    <string name="export_note_password">With or without your password for backups</string>
+    <string name="export_text">Other SMS apps can only read a file without a password. Everyone who has such a file can read it too.</string>
+    <string name="with_password">With password</string>
+    <string name="without_password">Without</string>
     <string name="import_messages">Import messages</string>
     <string name="import_note">From this app, Fossify Messages or SMS Backup &amp; Restore. What is there stays.</string>
     <string name="exporting">Exporting, %d messages so far</string>
@@ -194,6 +223,8 @@
     <string name="imported_known">%d were there already</string>
     <string name="imported_skipped">%d picture messages can\'t be read from this kind of file</string>
     <string name="imported_failed">%d could not be read</string>
+    <string name="import_password">This file has a password</string>
+    <string name="wrong_password">Wrong password, or the file is damaged</string>
     <string name="import_broken">This is not a file with messages, or it is damaged</string>
     <string name="import_stopped">Stopped. What was imported stays.</string>
     <string name="needs_sms_app">Make this the SMS app first</string>

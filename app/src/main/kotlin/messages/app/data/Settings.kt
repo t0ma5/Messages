@@ -22,6 +22,12 @@ class Settings(context: Context) {
     // People who are not in the contacts and never got a message from here have a list of their own
     var separatesStrangers by Saved(store, "separatesStrangers", false)
 
+    // See AppLock
+    var lock by Saved(store, "lock", false)
+
+    // Made from the password for backups, see BackupKey. Empty: there is none.
+    var backupKey by Saved(store, "backupKey", "")
+
     // The automatic backup, see AutoBackup. An empty folder: it is off.
     var backupFolder by Saved(store, "backupFolder", "")
     var backupMark by Saved(store, "backupMark", "")
@@ -62,6 +68,11 @@ class Settings(context: Context) {
     @Synchronized
     fun trust(threads: Collection<Long>, on: Boolean) {
         trusted = trusted.with(threads, on)
+    }
+
+    // Everything that was changed is on the disk after this. Not on the main thread.
+    fun writeNow() {
+        store.edit(commit = true) { }
     }
 
     fun forget(threads: Collection<Long>) {

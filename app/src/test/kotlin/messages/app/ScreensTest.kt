@@ -1,7 +1,11 @@
 package messages.app
 
+import android.Manifest.permission.POST_NOTIFICATIONS
 import android.Manifest.permission.READ_CONTACTS
 import android.Manifest.permission.READ_SMS
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -19,15 +23,18 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Duration
 import messages.app.data.parseNotice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -275,6 +282,114 @@ class ScreensTest {
         waitForText("Delivery reports")
         rule.onNodeWithText("Automatic backup").assertExists()
         picture("settings")
+    }
+
+    @Test
+    fun `search without accents`() {
+        FakeTelephony.sms(ANNA, "Café at nine", now - 30_000)
+        rule.runOnUiThread { app.library.refresh() }
+        waitForText("Café at nine")
+        rule.onNodeWithContentDescription("Search").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("cafe")
+        waitForText("Café at nine")
+        picture("search-accents")
+    }
+
+    @Test
+    fun `the app lock`() {
+        waitForText("Great. The way")
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setIsDeviceSecure(true)
+        // The one of Android needs a finger
+        var asked = 0
+        var open: () -> Unit = {}
+        rule.runOnUiThread {
+            app.lock.ask = { _, onUnlock ->
+                asked++
+                open = onUnlock
+            }
+            app.settings.lock = true
+        }
+        rule.onNodeWithText("Great. The way", substring = true).performClick()
+        waitForText("Yes, bringing cake")
+        waitFor { FakeTelephony.count("sms WHERE read = 0") == 0 }
+
+        // A short time away
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitForText("Yes, bringing cake")
+        assertEquals(0, asked)
+
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(90))
+        // It must not count as read, or as open, behind the lock
+        FakeTelephony.sms(ANNA, "Behind the lock", now, read = false)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitForText("Unlock")
+        rule.onNodeWithText("Yes, bringing cake").assertDoesNotExist()
+        waitFor { asked == 1 }
+        assertNull(app.openThread)
+        assertEquals(1, FakeTelephony.count("sms WHERE read = 0"))
+        picture("locked")
+        rule.onNodeWithText("Unlock").performClick()
+        assertEquals(2, asked)
+        rule.runOnUiThread { open() }
+        waitForText("Yes, bringing cake")
+        waitForText("Behind the lock")
+    }
+
+    @Test
+    fun `locked notifications say nothing`() {
+        waitForText("Great. The way")
+        shadowOf(app).grantPermissions(POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val anna = FakeTelephony.threadOf(listOf(ANNA))
+        fun shown() = manager.activeNotifications.map { it.notification }
+        app.notifications.arrived(anna)
+        assertTrue(shown().single().actions.isNotEmpty())
+        app.notifications.unsaved(ANNA, "Only here")
+        rule.runOnUiThread { app.settings.lock = true }
+        app.notifications.hide()
+        // The one with the only copy keeps its words
+        val only = manager.activeNotifications.single { it.tag.startsWith("unsaved") }
+        assertEquals("Only here", only.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        manager.cancel(only.tag, only.id)
+        assertNull(shown().single().actions)
+        app.notifications.arrived(anna)
+        app.notifications.notSent(app.store.messages(FakeTelephony.threadOf(listOf(BEN)), 1, false).messages.single())
+        assertEquals(setOf("New message", "A message was not sent"), shown().map { it.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }.toSet())
+        for (one in shown()) {
+            assertNull(one.actions)
+            assertNull(one.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertNull(one.extras.getParcelableArray(Notification.EXTRA_MESSAGES))
+        }
+    }
+
+    @Test
+    fun `a password for backups`() {
+        waitForText("Great. The way")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        waitForText("App lock")
+        picture("settings-top")
+        rule.onNodeWithText("Password for backups").performScrollTo()
+        picture("settings-backup")
+        rule.onNodeWithText("Password for backups").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("short")
+        rule.onNodeWithText("Set password").performClick()
+        waitForText("At least 8 characters")
+        picture("password")
+        rule.onNode(hasSetTextAction()).performTextInput(" but longer now")
+        rule.onNodeWithText("Set password").performClick()
+        waitFor { app.settings.backupKey.isNotEmpty() }
+        waitForText("On. New files can only be opened with it")
+        rule.onNodeWithText("Export messages").performScrollTo().performClick()
+        waitForText("With password")
+        picture("export")
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Password for backups").performScrollTo().performClick()
+        rule.onNodeWithText("Remove").performClick()
+        waitFor { app.settings.backupKey.isEmpty() }
     }
 
     @Test

@@ -11,6 +11,7 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.PhoneLookup
 import android.telephony.PhoneNumberUtils
+import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -64,15 +65,20 @@ class Contacts(private val context: Context, private val scope: CoroutineScope) 
     private fun watch() {
         if (isWatching) return
         isWatching = true
-        resolver.registerContentObserver(
-            ContactsContract.Contacts.CONTENT_URI, true,
-            object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) {
-                    again?.cancel()
-                    again = scope.launch { look(names.keys.toList()) }
-                }
-            },
-        )
+        try {
+            resolver.registerContentObserver(
+                ContactsContract.Contacts.CONTENT_URI, true,
+                object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) {
+                        again?.cancel()
+                        again = scope.launch { look(names.keys.toList()) }
+                    }
+                },
+            )
+        } catch (e: SecurityException) {
+            // Android says so when the storage of the contacts is missing or turned off. Then there are only numbers.
+            Log.w("Messages", "No contacts to watch", e)
+        }
     }
 
     // Waits for Android: not on the main thread
