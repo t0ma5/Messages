@@ -51,14 +51,14 @@ import messages.app.data.Removal
 import messages.app.data.Shelf
 
 @Composable
-fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf: Shelf, open: (Place) -> Unit, back: () -> Unit) {
+fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf: Shelf, open: (Place) -> Unit, back: () -> Unit, onlyUnread: Boolean = false) {
     val settings = app.settings
     val resources = LocalResources.current
     // null: nothing is being selected
     var chosen by remember { mutableStateOf<Set<Long>?>(null) }
     val isArchive = shelf == Shelf.ARCHIVE
     val scope = rememberCoroutineScope()
-    val list = app.library.conversations(shelf)
+    val list = app.library.conversations(shelf)?.let { all -> if (onlyUnread) all.filter { it.unread > 0 } else all }
     // One that is gone meanwhile can't stay selected
     val selected = chosen?.let { some -> list.orEmpty().map { it.id }.filter { it in some } }
     val archived = stringResource(R.string.archived)
@@ -132,10 +132,10 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf
                     }
                 }
             }
-        } else if (shelf != Shelf.LIST) {
+        } else if (shelf != Shelf.LIST || onlyUnread) {
             TopRow {
                 IconAction(R.drawable.ic_back, stringResource(R.string.back), back, Modifier.padding(start = 6.dp))
-                Caps(stringResource(if (isArchive) R.string.archive else R.string.strangers), Modifier.weight(1f).padding(start = 6.dp), MaterialTheme.typography.labelLarge)
+                Caps(stringResource(if (onlyUnread) R.string.only_unread else if (isArchive) R.string.archive else R.string.strangers), Modifier.weight(1f).padding(start = 6.dp), MaterialTheme.typography.labelLarge)
                 if (!list.isNullOrEmpty()) IconAction(R.drawable.ic_check, stringResource(R.string.select), { chosen = emptySet() })
             }
         } else {
@@ -147,6 +147,7 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf
                 MenuAction(R.drawable.ic_more, stringResource(R.string.menu)) {
                     listOfNotNull(
                         if (list.isNullOrEmpty()) null else Choice(R.string.select) { chosen = emptySet() },
+                        if (list.orEmpty().any { it.unread > 0 }) Choice(R.string.only_unread) { open(Place.Unread) } else null,
                         if (access.canRead) Choice(R.string.archive) { open(Place.Archive) } else null,
                         if (access.canRead && settings.separatesStrangers) Choice(R.string.strangers) { open(Place.Strangers) } else null,
                         Choice(R.string.settings) { open(Place.Settings) },
@@ -164,7 +165,7 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf
                 })
             }
         }
-        if (shelf == Shelf.LIST && selected == null && access.canRead) {
+        if (shelf == Shelf.LIST && !onlyUnread && selected == null && access.canRead) {
             // Nobody is told when they write, so this is the only sign of it
             val count = app.library.conversations(Shelf.STRANGERS).orEmpty().sumOf { it.unread }
             if (count > 0) ListRow(stringResource(R.string.strangers), { open(Place.Strangers) }, Modifier.page(), info = pluralStringResource(R.plurals.unread, count, count))
@@ -177,6 +178,7 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf
             )
             // Still reading: that is short
             list == null -> {}
+            list.isEmpty() && onlyUnread -> Empty(stringResource(R.string.no_unread))
             list.isEmpty() && isArchive -> Empty(stringResource(R.string.empty_archive))
             list.isEmpty() && shelf == Shelf.STRANGERS -> Empty(stringResource(R.string.no_strangers))
             list.isEmpty() -> EmptyStart(stringResource(R.string.no_messages), Action(stringResource(R.string.new_message)) { if (access.needSmsApp()) open(Place.New()) })

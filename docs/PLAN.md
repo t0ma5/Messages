@@ -45,6 +45,14 @@ The same day, after 0.1.11:
   fast. Only texts with other letters than those of English are read by the app and compared there. Leaving it all to SQLite's `GLOB` was the first idea, and 20 to 100 times slower.
 - **Contacts missing**: the app doesn't stop any more on a phone where the storage of the contacts is missing or turned off. Found by reading, not seen on a phone.
 
+After 0.1.13:
+
+- **SIM cards by name** next to "Send", and a **new icon**: a speech bubble with its rectangle in the middle, instead of the M.
+- **Phone numbers can be pressed**: "Call", "Write", "Copy". Only numbers with a country or with a 0 at the beginning, because others are too often a code, an amount or an order.
+  So a number without a 0 in countries that have none, such as Norway, Denmark or the USA, is only found with its country. Android's own rules (`PhoneNumberUtils`) say whether a number
+  exists, for the country of the SIM card. The box shows the number before anything happens, and "Call" only opens the phone app.
+- **Unread**: a page of its own like the archive, in the menu as long as something is unread. Who is in "Unknown senders" or in the archive isn't in it.
+
 Taken over from Gallery and Contacts, not asked again: the name of the package, Android 11 and up, new code instead of a fork,
 AGPL-3.0, tests on GitHub.
 
@@ -74,11 +82,12 @@ AGPL-3.0, tests on GitHub.
 | Messages | Title row with search, plus and menu. Rows: name, last message in one line, time at the right. Unread: brighter, and a count. "Draft" and "Not sent" as words at the right |
 | Conversation | Name, call (opens the phone app), menu. Messages by day, time below the last of a group. Field and "Send" at the bottom, the name of the SIM beside it if there are two ("SIM 1" if the names are the same or missing), a press changes it. From 2 parts on: "2 messages" |
 | New message | Name or number, contacts below while typing. Several people: each gets an SMS of their own, and the page says so |
+| Unread | Like the list of messages, only those with new ones. In the menu if there are any |
 | Group message (MMS) | The name of the sender above each message. Instead of the field: "Write to one person", as an answer to all would be an MMS |
 | Unknown senders | Like the list of messages. Only if turned on |
 | Settings | Notifications (opens Android's page, also for the lock screen), wait before sending, unknown senders apart, delivery reports, blocked numbers, app lock, light theme, automatic backup, password for backups, export, import, updates, licences, source |
 
-Main menu: Select, Archive, Unknown senders (if turned on), Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
+Main menu: Select, Unread (if there are any), Archive, Unknown senders (if turned on), Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
 Long press on a message: Copy, Select text, Share, Details, Delete.
 
 ## How the hard parts work
@@ -121,6 +130,8 @@ hours from most apps, but the SMS app is excepted.
 
 **Links** in messages open only after a question that shows the whole address, as SMS is what most fraud comes by.
 
+**Phone numbers** in messages open a box with the number, as calling some of them is expensive.
+
 **Block** uses Android's own list, shared with the phone app. Android then drops those messages before any app sees them.
 They can't be looked at later. A folder for them would need a list of its own.
 
@@ -158,6 +169,8 @@ With one, only this app can read it, so an export asks each time.
 | Sending MMS, group messages to all | later, only if missed |
 | Copy a code from the notification | yes |
 | Blocked numbers | yes, Android's list |
+| Phone numbers in messages can be pressed | yes, with a country or a 0 at the beginning |
+| Only unread ones | yes |
 | Unknown senders apart, without notifications | yes, a setting |
 | Blocked words, spam folder | later |
 | Swipe to delete, to mark as unread | yes |

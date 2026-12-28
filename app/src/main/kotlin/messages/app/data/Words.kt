@@ -32,13 +32,14 @@ fun findCode(text: String): String? {
 
 private fun distance(a: IntRange, b: IntRange) = if (a.last < b.first) abs(b.first - a.last) else abs(a.first - b.last)
 
-class Link(val range: IntRange, val address: String)
+// isNumber: a phone number, ready to be dialed
+class Link(val range: IntRange, val address: String, val isNumber: Boolean = false)
 
 // With http, with www, or a name with something after a slash. "ok.so" is not a link.
 private val links = Regex("""(?i)(?<![\w@.])(?:https?://|www\.|(?:[a-z\d\-]+\.)+[a-z]{2,}/)[^\s<>"]*""")
 
 // Only near the beginning: a long text made for it could keep the search busy for seconds
-private const val SEARCHED = 3_000
+internal const val SEARCHED = 3_000
 
 fun findLinks(text: String): List<Link> = links.findAll(text.take(SEARCHED)).mapNotNull { found ->
     // The end of a sentence is not part of it

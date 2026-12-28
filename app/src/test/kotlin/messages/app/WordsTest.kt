@@ -12,8 +12,10 @@ import messages.app.data.Stored
 import messages.app.data.Thing
 import messages.app.data.canAnswer
 import messages.app.data.escapeLike
+import messages.app.data.findAll
 import messages.app.data.findCode
 import messages.app.data.findLinks
+import messages.app.data.findNumbers
 import messages.app.data.findReaction
 import messages.app.data.parseNotice
 import messages.app.data.places
@@ -64,6 +66,59 @@ class WordsTest {
         assertEquals(listOf("https://posti.fi/x1"), links("Track posti.fi/x1, please"))
         assertTrue(links("I am ok.So are you. me@example.com").isEmpty())
         for (link in findLinks("a https://b.fi/c d")) assertEquals("https://b.fi/c", "a https://b.fi/c d".substring(link.range))
+    }
+
+    // Like the rules of Finland, more or less
+    private fun numbers(text: String) = findNumbers(text) { number ->
+        number.takeIf { if (it.startsWith("+")) it.startsWith("+358") && it.length in 11..14 else it.length in 7..11 }
+    }.onEach { assertTrue(text.substring(it.range).last().isDigit()) }.map { it.address }
+
+    @Test
+    fun `phone numbers are found`() {
+        assertEquals(listOf("+358401234567"), numbers("Call +358 40 123 4567."))
+        assertEquals(listOf("0401234567", "0501234567"), numbers("Tel:0401234567,0501234567"))
+        assertEquals(listOf("0401234567"), numbers("(040-123 4567)"))
+        assertEquals(listOf("091234567"), numbers("(09) 123 4567"))
+        assertEquals(listOf("+358401234567"), numbers("+358 (0)40 1234567"))
+        // Android doesn't know this one, but it has a country
+        assertEquals(listOf("+447700900142"), numbers("I am at +44 7700 900142 now"))
+        // What stands behind it is not part of it
+        assertEquals(listOf("0401234567"), numbers("040 1234567 24/7"))
+        assertEquals(listOf("0401234567"), numbers("Open 09-17 0401234567 18-20"))
+        assertEquals(listOf("0401234567"), numbers("Call 040 1234567 2 times"))
+        assertEquals(listOf("0401234567"), numbers("040 1234567-8"))
+        assertEquals(listOf("+447700900142"), numbers("+44 7700 900142 7"))
+        // But here it is
+        assertEquals(listOf("0401234567"), numbers("040 123 45 67"))
+        for (between in listOf(" ", "/", ", ")) {
+            assertEquals(listOf("0401234567", "0501234567"), numbers("0401234567${between}0501234567"))
+            assertEquals(listOf("0401234567", "0501234567"), numbers("040 1234567${between}050 1234567"))
+        }
+        assertEquals(listOf("0401234567"), numbers("05-01-2026 0401234567"))
+    }
+
+    @Test
+    fun `other digits are not phone numbers`() {
+        for (text in listOf(
+            "Your code is 0482913", "Code 482 913", "01-12-2026", "01.12.2026 09:30", "09-17", "1 200 000 €", "Up +20 000 000",
+            "Card 0123 4567 8901 2345", "5100 0123 4567 8901", "FI21 0123 5600 0007 85", "0800-1600", "+1 500 000 000", "+0401234567", "a.fi/0401234567", "+\u0664\u0664\u0667\u0667\u0660\u0660\u0669\u0660\u0660\u0661\u0664\u0662", "Parcel 00370730254812345678", "AB0401234567", "0401234567x", "",
+        )) assertEquals(text, emptyList<String>(), numbers(text))
+        // Cut off where the search ends: half a number would be another one
+        assertTrue(numbers("a ".repeat(1_495) + "0401234567890").isEmpty())
+    }
+
+    @Test
+    fun `a number in a link belongs to the link`() {
+        val found = findAll("0401234567 https://a.fi/b,0401234567 or +358401234567") { it }
+        assertEquals(listOf("0401234567", "https://a.fi/b,0401234567", "+358401234567"), found.map { it.address })
+        assertEquals(listOf(true, false, true), found.map { it.isNumber })
+    }
+
+    @Test
+    fun `many digits don't keep the search busy`() {
+        val start = System.nanoTime()
+        for (part in listOf("+1(0)", "0", "0 ", "+1 (", "040-", "01 ")) numbers(part.repeat(3_000))
+        assertTrue(System.nanoTime() - start < 5_000_000_000)
     }
 
     @Test

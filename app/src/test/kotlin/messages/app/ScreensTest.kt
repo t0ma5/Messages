@@ -7,6 +7,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -240,6 +242,53 @@ class ScreensTest {
         rule.onNodeWithText("Unknown senders").performClick()
         waitForText("You have won")
         picture("strangers")
+    }
+
+    @Test
+    fun `only unread ones`() {
+        waitForText("Great. The way")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        picture("menu")
+        rule.onNodeWithText("Unread").performClick()
+        waitFor { rule.onAllNodesWithText("Your parcel", substring = true).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Great. The way", substring = true).assertExists()
+        picture("unread")
+        // Read now, so it is gone from there
+        rule.onNodeWithText("Great. The way", substring = true).performClick()
+        waitForText("Yes, bringing cake")
+        waitFor { app.library.all?.none { it.unread > 0 } == true }
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForText("Nothing unread")
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForText("Your parcel")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Unread").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a phone number in a message`() {
+        FakeTelephony.sms(ANNA, "Ask Leo: +44 7700 900163", now - 30_000)
+        rule.runOnUiThread { app.library.refresh() }
+        waitForText("Ask Leo")
+        rule.onNodeWithText("Ask Leo", substring = true).performClick()
+        waitForText("Yes, bringing cake")
+        rule.onNodeWithText("Ask Leo", substring = true, useUnmergedTree = true).performFirstLinkClick()
+        waitForText("Phone number")
+        picture("number")
+        rule.onNodeWithText("Call").performClick()
+        // The phone app with the number in it, not a call
+        val intent = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_DIAL, intent.action)
+        assertEquals("+447700900163", intent.data!!.schemeSpecificPart)
+        rule.onNodeWithText("Phone number").assertDoesNotExist()
+
+        rule.onNodeWithText("Ask Leo", substring = true, useUnmergedTree = true).performFirstLinkClick()
+        rule.onNodeWithText("Write").performClick()
+        // A conversation of its own, still empty
+        waitFor { rule.onAllNodesWithText("Ask Leo", substring = true).fetchSemanticsNodes().isEmpty() }
+        waitForText("Write a message")
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForText("Ask Leo")
     }
 
     @Test

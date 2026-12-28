@@ -88,8 +88,11 @@ import messages.app.data.Shelf
 import messages.app.data.Sim
 import messages.app.data.shortName
 import messages.app.data.State
+import messages.app.data.Link
 import messages.app.data.canAnswer
-import messages.app.data.findLinks
+import messages.app.data.countryOf
+import messages.app.data.findAll
+import messages.app.data.knownNumber
 import messages.app.data.readable
 
 private const val STEP = 200
@@ -110,11 +113,14 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
     // The message a search has found, until it is on the screen
     var target by rememberSaveable { mutableStateOf(place.date) }
     val list = rememberLazyListState()
+    val country = remember { countryOf(app) }
     // Deleted from its own menu: what is in the field must not become a draft that brings it back
     val closing = remember { Closing() }
 
     LaunchedEffect(thread) {
         val date = place.date
+        // So that the first number on the screen doesn't hold it up
+        launch { io { knownNumber("0401234567", country) } }
         val (found, needed) = io { app.store.addressesOf(thread) to if (date == null) 0 else app.store.placeOf(thread, date) } ?: (emptyList<String>() to 0)
         app.contacts.load(found)
         limit = maxOf(limit, needed + 20)
@@ -177,7 +183,7 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
         } else {
             LazyColumn(Modifier.weight(1f).page().align(Alignment.CenterHorizontally), list, PaddingValues(horizontal = SidePadding, vertical = 12.dp), reverseLayout = true) {
                 itemsIndexed(shown, { _, message -> "${message.key.isMms} ${message.key.id}" }) { i, message ->
-                    MessageItem(app, access, messages, message, newer = shown.getOrNull(i - 1), older = shown.getOrNull(i + 1), isGroup = people.orEmpty().size > 1)
+                    MessageItem(app, access, messages, message, country, open, newer = shown.getOrNull(i - 1), older = shown.getOrNull(i + 1), isGroup = people.orEmpty().size > 1)
                 }
             }
         }
@@ -299,7 +305,7 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
 }
 
 @Composable
-private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, message: Message, newer: Message?, older: Message?, isGroup: Boolean) {
+private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, message: Message, country: String, open: (Place) -> Unit, newer: Message?, older: Message?, isGroup: Boolean) {
     val colors = MaterialTheme.colorScheme
     val today = LocalDate.now()
     val day = timeOf(message.date).toLocalDate()
@@ -320,7 +326,7 @@ private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, me
             Text(app.contacts.name(message.address), Modifier.padding(top = 4.dp, bottom = 2.dp), colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         Column(Modifier.fillMaxWidth(0.84f).align(if (message.isMine) Alignment.End else Alignment.Start), horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
-            Bubble(app, access, messages, message) { showsTime = !showsTime }
+            Bubble(app, access, messages, message, country, open) { showsTime = !showsTime }
             if (isLast || showsTime || message.state == State.FAILED || message.state == State.SENDING) StateRow(app, access, message)
         }
     }
@@ -328,12 +334,12 @@ private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, me
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message: Message, onClick: () -> Unit) {
+private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message: Message, country: String, open: (Place) -> Unit, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var showsMenu by remember { mutableStateOf(false) }
     var showsDetails by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
-    var link by remember { mutableStateOf<String?>(null) }
+    var link by remember { mutableStateOf<Link?>(null) }
     val deleted = stringResource(R.string.message_deleted)
     val cantOpen = stringResource(R.string.cant_open)
     val spoken = "${if (message.isMine) stringResource(R.string.you) else app.contacts.name(message.address)}, ${clock(message.date)}"
@@ -355,7 +361,7 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
             if (more > 0) LineButton(stringResource(R.string.show_more, more), { most += MANY })
             if (message.text.isNotEmpty()) {
                 val shown = LocalResources.current.plain(message.text)
-                Text(remember(shown) { withLinks(shown) { link = it } }, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
+                Text(remember(shown) { withLinks(shown, country) { link = it } }, color = colors.onSurface, style = MaterialTheme.typography.bodyLarge)
             } else if (message.attachments.isEmpty() && !message.isWaiting) {
                 Text(stringResource(R.string.picture_message), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
             }
@@ -376,7 +382,8 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
             )
         }
     }
-    link?.let { address ->
+    link?.takeIf { it.isNumber }?.let { NumberBox(app, access, messages, it.address, message.thread, open) { link = null } }
+    link?.takeIf { !it.isNumber }?.address?.let { address ->
         // Most fraud comes by SMS, so the whole address is shown before anything opens
         ActionBox(stringResource(R.string.open_link), null, { link = null }, listOf(
             Action(stringResource(R.string.copy)) {
@@ -415,6 +422,34 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
     }
 }
 
+// What can be done with a number in a message. It is shown first: numbers of others can be expensive.
+@Composable
+private fun NumberBox(app: MessagesApp, access: Access, messages: Messages, number: String, from: Long, open: (Place) -> Unit, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val cantOpen = stringResource(R.string.cant_open)
+    val cantWrite = stringResource(R.string.cant_write)
+    LaunchedEffect(number) { app.contacts.load(listOf(number)) }
+    ActionBox(if (app.contacts.isKnown(number)) app.contacts.name(number) else stringResource(R.string.phone_number), null, onClose, listOf(
+        Action(stringResource(R.string.copy)) {
+            copy(app, number)
+            onClose()
+        },
+        Action(stringResource(R.string.write)) {
+            if (access.needSmsApp()) scope.launch {
+                val thread = io { app.store.threadOf(listOf(number)) }
+                onClose()
+                // The number of the one who wrote it: already there
+                if (thread == null) messages.show(cantWrite) else if (thread != from) open(Place.Chat(thread))
+            }
+        },
+        Action(stringResource(R.string.call), strong = true) {
+            // The phone app opens with the number in it, it doesn't call by itself
+            if (!app.open(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))) messages.show(cantOpen)
+            onClose()
+        },
+    )) { Code(readable(number)) }
+}
+
 // A picture message that is still at the phone company
 @Composable
 private fun Waiting(app: MessagesApp, access: Access, message: Message) {
@@ -433,12 +468,12 @@ private fun Waiting(app: MessagesApp, access: Access, message: Message) {
     }
 }
 
-private fun withLinks(text: String, onLink: (String) -> Unit) = buildAnnotatedString {
+private fun withLinks(text: String, country: String, onLink: (Link) -> Unit) = buildAnnotatedString {
     val look = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
     var at = 0
-    for (link in findLinks(text)) {
+    for (link in findAll(text) { knownNumber(it, country) }) {
         append(text.substring(at, link.range.first))
-        withLink(LinkAnnotation.Clickable("link", look) { onLink(link.address) }) { append(text.substring(link.range)) }
+        withLink(LinkAnnotation.Clickable("link", look) { onLink(link) }) { append(text.substring(link.range)) }
         at = link.range.last + 1
     }
     append(text.substring(at))

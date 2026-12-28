@@ -58,6 +58,8 @@
     <string name="mark_read">Mark as read</string>
     <string name="mark_unread">Mark as unread</string>
     <string name="nothing_received">Nothing was received here yet</string>
+    <string name="only_unread">Unread</string>
+    <string name="no_unread">Nothing unread</string>
     <string name="strangers">Unknown senders</string>
     <string name="no_strangers">No unknown senders</string>
     <string name="trust">Move to messages</string>
@@ -113,6 +115,9 @@
     <string name="from">From</string>
     <string name="to">To</string>
     <string name="error_number">Number of the error</string>
+    <string name="phone_number">Phone number</string>
+    <string name="write">Write</string>
+    <string name="cant_write">Android can\'t open a conversation with this number</string>
     <string name="open_link">Open this address?</string>
     <string name="open">Open</string>
     <string name="picture">Picture</string>

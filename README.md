@@ -13,6 +13,8 @@ Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. N
 - **Conversations**: unread ones stand out, drafts, pin, mute, archive, several at once, dark and light. Swipe left to delete, swipe right to mark as unread or read. It takes a long pull, a quick flick does nothing.
 - **Picture messages (MMS)**: receives pictures, videos, sound, contact cards and group messages. They need mobile data. While roaming, and if one didn't load, there is a "Load" button. It can't send any.
 - **Write**: long messages, two SIMs (the name of the one that sends is next to "Send", press it to change), to several people at once (everyone gets a message of their own), "Not sent" with "Try again", delivery reports. If you turn on **Wait before sending**, each message waits 5 seconds with "Undo". Answers from the notification go out at once.
+- **Phone numbers** in messages can be pressed: call, write or copy. Numbers with a country (+44 ...) or a 0 at the beginning. "Call" opens the phone app with the number in it, it never calls by itself.
+- **Unread**: a list of only the conversations with new messages, in the menu.
 - **Notifications**: answer, mark as read, and copy a login code with one press.
 - **Unknown senders**, if you turn it on: who is not in your contacts and never got a message from you goes to a list of their own, without notifications. Login codes are still shown.
 - **Reactions of iPhones** are shown as "👍 to: See you at six" instead of 'Liked "See you at six"'. English ones only.

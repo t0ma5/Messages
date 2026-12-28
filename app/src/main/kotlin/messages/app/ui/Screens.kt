@@ -29,6 +29,8 @@ import messages.app.data.Shelf
 sealed interface Place {
     data object Home : Place
 
+    data object Unread : Place
+
     data object Archive : Place
 
     data object Strangers : Place
@@ -50,6 +52,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
         places.map {
             when (it) {
                 Place.Home -> "home"
+                Place.Unread -> "unread"
                 Place.Archive -> "archive"
                 Place.Strangers -> "strangers"
                 // The text is in the draft by now
@@ -65,6 +68,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
         names.map { name ->
             val thread = name.substringAfter(' ', "").toLongOrNull()
             when (name.substringBefore(' ')) {
+                "unread" -> Place.Unread
                 "archive" -> Place.Archive
                 "strangers" -> Place.Strangers
                 "chat" -> if (thread == null) Place.Home else Place.Chat(thread)
@@ -152,6 +156,7 @@ fun AppScreens(app: MessagesApp, start: Start?, onStarted: (Start) -> Unit) {
         saved.SaveableStateProvider(keyOf(places.lastIndex)) {
             when (place) {
                 Place.Home -> ConversationPage(app, access, messages, Shelf.LIST, ::open, ::back)
+                Place.Unread -> ConversationPage(app, access, messages, Shelf.LIST, ::open, ::back, onlyUnread = true)
                 Place.Archive -> ConversationPage(app, access, messages, Shelf.ARCHIVE, ::open, ::back)
                 Place.Strangers -> ConversationPage(app, access, messages, Shelf.STRANGERS, ::open, ::back)
                 is Place.Chat -> ChatPage(app, access, messages, place, ::open, { change(places.dropLast(1) + it) }, ::back)
