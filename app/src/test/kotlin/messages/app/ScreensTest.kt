@@ -383,6 +383,10 @@ class ScreensTest {
         rule.onNodeWithText("Set password").performClick()
         waitFor { app.settings.backupKey.isNotEmpty() }
         waitForText("On. New files can only be opened with it")
+        // The message at the bottom lies over what is pressed next
+        waitForText("New backups need the password")
+        rule.mainClock.advanceTimeBy(10_000)
+        waitFor { rule.onAllNodesWithText("New backups need the password").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Export messages").performScrollTo().performClick()
         waitForText("With password")
         picture("export")
