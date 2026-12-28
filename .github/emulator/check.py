@@ -111,10 +111,21 @@ def press(words, seconds=20, whole=True):
 
 
 def write(text):
-    # In pieces: Android loses the end of a long one. "input" takes %s for a space.
-    for at in range(0, len(text), 30):
-        shell("input text '" + text[at:at + 30].replace(" ", "%s") + "'")
-        see(text[:at + 30].strip())
+    # Letters get lost while the keyboard is still opening
+    time.sleep(3)
+    for attempt in range(3):
+        try:
+            # In pieces: Android loses the end of a long one. "input" takes %s for a space.
+            for at in range(0, len(text), 30):
+                shell("input text '" + text[at:at + 30].replace(" ", "%s") + "'")
+                see(text[:at + 30].strip(), 10)
+            return
+        except Problem:
+            if attempt == 2:
+                raise
+            print(f'Typing "{text[:30]}" again', flush=True)
+            shell("input keyevent MOVE_END" + " DEL" * (len(text) + 5))
+            time.sleep(2)
 
 
 def key(code):
@@ -130,7 +141,8 @@ def picture(name):
 # --- The app and its messages ---
 
 def start_app():
-    # From the beginning, so that no check depends on the page the last one left open
+    # From the beginning, so that no check depends on what the last one left open
+    shell("cmd statusbar collapse")
     shell(f"am start -S -W -n {APP}/.MainActivity")
     see("Menu", whole=True)
 
