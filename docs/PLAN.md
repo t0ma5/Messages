@@ -6,7 +6,7 @@ English only, dark by default. No internet permission, no Google Play services, 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
 **28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. All of it was read through by a second
-model and corrected. It builds on GitHub since 26 December and makes a signed APK. Nothing was tried on a phone yet, so no step is done. 0.1.11 is out as a test version.
+model and corrected. It builds on GitHub since 26 December and makes a signed APK. Nothing was tried on a phone yet, so no step is done. 0.1.13 is out as a test version.
 
 ## Decided by the owner, 26 December 2026
 
