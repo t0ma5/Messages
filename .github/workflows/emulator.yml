@@ -1,0 +1,72 @@
+name: Emulator
+
+# Tries a release on a pretend phone: receiving, sending, notifications, updating, a restart.
+# Only when started by hand. It builds nothing and publishes nothing, it takes the APK from the releases.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Which release, such as v0.1.14. Empty: the newest"
+        default: ""
+      before:
+        description: "The release it is installed over. Empty: the one before it"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to commit SHAs (tag in the comment), so a moved tag can't change what runs
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Android the app runs on, and the one it is made for
+        android: ["30", "37.0"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Get the APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          BEFORE: ${{ inputs.before }}
+        run: |
+          gh release list --exclude-drafts --limit 50 --json tagName -q '.[].tagName' | sort -Vr > all.txt
+          new="${VERSION:-$(head -1 all.txt)}"
+          old="${BEFORE:-$(grep -Fx -A1 -- "$new" all.txt | sed -n 2p)}"
+          mkdir new old
+          gh release download "$new" -p "*.apk" -D new
+          if [ -n "$old" ]; then gh release download "$old" -p "*.apk" -D old; fi
+          ls -l new old
+      # Without it the emulator is far too slow
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check on the emulator
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.android }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          disable-spellchecker: true
+          script: python3 .github/emulator/check.py new/*.apk old/*.apk
+      - name: Upload the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: emulator-${{ matrix.android }}
+          path: emulator-results
