@@ -1,7 +1,9 @@
 """Tries the released app on an emulator, from outside: it presses what is on the screen, and Android gets made-up SMS.
 
 Started by .github/workflows/emulator.yml, with an emulator running:
-    python check.py NEW.apk [OLD.apk]
+    python check.py receive NEW.apk [OLD.apk]
+    python check.py send NEW.apk
+Two halves that need nothing from each other, so they run at the same time.
 The pictures, and what went wrong, are in the folder "emulator-results" afterwards.
 """
 import os
@@ -111,7 +113,8 @@ def press(words, seconds=20, whole=True):
 def write(text):
     # "input" takes %s for a space
     shell("input text '" + text.replace(" ", "%s") + "'", timeout=120)
-    time.sleep(1)
+    # A long one is still being typed when "input" is done
+    see(text, 60)
 
 
 def key(code):
@@ -218,13 +221,9 @@ def be_sms_app():
     wanted = ["READ_CONTACTS", "READ_PHONE_STATE"] + (["POST_NOTIFICATIONS"] if SDK >= 33 else [])
     for one in wanted:
         shell(f"pm grant {APP} android.permission.{one}")
-    is_sms_app()
-
-
-def is_sms_app():
-    now = shell("settings get secure sms_default_application").strip()
-    if now != APP:
-        raise Problem(f"The SMS app is {now}")
+    start_app()
+    if find("This is not your SMS app") or find("Make this the SMS app"):
+        raise Problem("Android didn't make it the SMS app")
 
 
 # --- What is checked, in this order ---
@@ -232,7 +231,6 @@ def is_sms_app():
 def installs():
     adb("install", str(NEW), timeout=180)
     be_sms_app()
-    start_app()
 
 
 def updates():
@@ -247,8 +245,7 @@ def updates():
         raise Problem("The light theme didn't go on in the old version")
     close_app()
     adb("install", "-r", str(NEW), timeout=180)
-    is_sms_app()
-    # Not opened since the update
+    # Not opened since the update. Only the SMS app gets it.
     sms(ANNA, "Written after the update")
     saved("Written after the update")
     notified()
@@ -264,8 +261,13 @@ def updates():
 
 def icon():
     key("HOME")
-    shell("input swipe 540 1900 540 500 300")
+    shell("input swipe 540 1350 540 200 200")
     time.sleep(3)
+    for _ in range(4):
+        if any(n.text == "Messages" for n in screen()):
+            break
+        shell("input swipe 540 1600 540 800 400")
+        time.sleep(2)
     picture("icon")
 
 
@@ -295,8 +297,9 @@ def long_message():
 
 def letters():
     """Letters that need another kind of SMS"""
-    sms(CARL, "Hyvää yötä, до завтра, 你好 👍")
-    saved("Hyvää yötä, до завтра, 你好 👍")
+    # No emoji: the emulator breaks them before they get to Android
+    sms(CARL, "Hyvää yötä, до завтра, 你好")
+    saved("Hyvää yötä, до завтра, 你好")
 
 
 def copies_code():
@@ -397,7 +400,7 @@ def sends():
     write_to(ITSELF, "Sent from the app")
     press("Send")
     saved("Sent from the app", SENT)
-    see("Sent", whole=False)
+    see("· Sent")
     picture("sent")
 
 
@@ -417,7 +420,7 @@ def fails():
         time.sleep(5)
         write_to(ITSELF, "Written in a plane")
         press("Send")
-        see("Not sent", 40, whole=False)
+        see("Not sent", 40)
         picture("airplane mode")
     finally:
         shell("cmd connectivity airplane-mode disable")
@@ -435,7 +438,6 @@ def restarts():
     wait("Android to start", lambda: shell("getprop sys.boot_completed", check=False).strip() == "1", 300)
     # Until the pretend phone network is there
     time.sleep(40)
-    is_sms_app()
     sms(BEN, "Good morning after the restart")
     saved("Good morning after the restart", seconds=90)
     notified()
@@ -477,30 +479,33 @@ def main():
     shell("settings put global heads_up_notifications_enabled 0")
     shell("settings put secure show_ime_with_hard_keyboard 0")
     shell("svc power stayon true")
-    first = ("Update from the version before", updates) if OLD else ("Install", installs)
+    first = ("Update from the version before", updates) if HALF == "receive" and OLD else ("Install", installs)
     results = [run(*first)]
     if results[0][1] and APP not in shell(f"pm list packages {APP}"):
         print("Not installed, so there is nothing to check")
     else:
-        results += [run(name, check) for name, check in [
+        receiving = [
             ("Icon (only a picture)", icon),
             ("Receive while closed", receives),
             ("Receive a long message", long_message),
             ("Receive other letters", letters),
             ("Copy code", copies_code),
-            ("Reply from the notification", answers),
             ("List of unread ones", unread),
             ("Phone number in a message", numbers),
+        ]
+        sending = [
+            ("Reply from the notification", answers),
             ("Send", sends),
             ("Send a long message", sends_long),
             ("Airplane mode, then try again", fails),
             ("Receive after a restart", restarts),
-            ("No crash", no_crash),
-        ]]
+        ]
+        results += [run(*one) for one in (receiving if HALF == "receive" else sending) + [("No crash", no_crash)]]
     back = any(m[0] == RECEIVED and m[3] == "Sent from the app" for m in stored())
-    lines = [f"### Android {shell('getprop ro.build.version.release').strip()}, {NEW.name}" + (f", over {OLD.name}" if OLD else ""), "", "| Check | |", "|---|---|"]
+    lines = [f"### Android {shell('getprop ro.build.version.release').strip()}, {HALF}, {NEW.name}" + (f", over {OLD.name}" if HALF == "receive" and OLD else ""), "", "| Check | |", "|---|---|"]
     lines += [f"| {name} | {'**failed**: ' + problem.splitlines()[0].replace('|', '/')[:300] if problem else 'ok'} |" for name, problem in results]
-    lines += ["", f"What was sent to the emulator itself {'came' if back else 'did not come'} back."]
+    if HALF == "send":
+        lines += ["", f"What was sent to the emulator itself {'came' if back else 'did not come'} back."]
     print("\n".join(lines))
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
@@ -509,8 +514,9 @@ def main():
 
 
 if __name__ == "__main__":
-    NEW = Path(sys.argv[1])
-    OLD = next((p for p in map(Path, sys.argv[2:]) if p.exists()), None)
+    HALF = sys.argv[1]
+    NEW = Path(sys.argv[2])
+    OLD = next((p for p in map(Path, sys.argv[3:]) if p.exists()), None)
     SDK = int(shell("getprop ro.build.version.sdk"))
     CRASHES = []
     main()

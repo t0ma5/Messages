@@ -23,12 +23,13 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         # The oldest Android the app runs on, and the one it is made for
         android: ["30", "37.0"]
+        half: [receive, send]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -63,10 +64,10 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           disable-spellchecker: true
-          script: python3 .github/emulator/check.py new/*.apk old/*.apk
+          script: python3 .github/emulator/check.py ${{ matrix.half }} new/*.apk old/*.apk
       - name: Upload the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: emulator-${{ matrix.android }}
+          name: emulator-${{ matrix.android }}-${{ matrix.half }}
           path: emulator-results
