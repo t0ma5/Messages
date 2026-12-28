@@ -6,7 +6,7 @@ English only, dark by default. No internet permission, no Google Play services, 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
 **28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. All of it was read through by a second
-model and corrected. It builds on GitHub since 26 December and makes a signed APK. Nothing was tried on a phone yet, so no step is done. 0.1.13 is out as a test version.
+model and corrected. It builds on GitHub since 26 December and makes a signed APK. On a phone the app lock, the backup with a password and the search work. Sending and receiving were not tried yet, so no step is done. 0.1.13 is out as a test version.
 
 ## Decided by the owner, 26 December 2026
 
@@ -72,7 +72,7 @@ AGPL-3.0, tests on GitHub.
 | Page | What is there |
 |---|---|
 | Messages | Title row with search, plus and menu. Rows: name, last message in one line, time at the right. Unread: brighter, and a count. "Draft" and "Not sent" as words at the right |
-| Conversation | Name, call (opens the phone app), menu. Messages by day, time below the last of a group. Field and "Send" at the bottom, the SIM beside it if there are two. From 2 parts on: "2 messages" |
+| Conversation | Name, call (opens the phone app), menu. Messages by day, time below the last of a group. Field and "Send" at the bottom, the name of the SIM beside it if there are two ("SIM 1" if the names are the same or missing), a press changes it. From 2 parts on: "2 messages" |
 | New message | Name or number, contacts below while typing. Several people: each gets an SMS of their own, and the page says so |
 | Group message (MMS) | The name of the sender above each message. Instead of the field: "Write to one person", as an answer to all would be an MMS |
 | Unknown senders | Like the list of messages. Only if turned on |

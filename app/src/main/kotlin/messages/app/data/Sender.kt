@@ -23,6 +23,16 @@ import messages.app.SentReceiver
 
 class Sim(val id: Int, val slot: Int, val name: String)
 
+// More doesn't fit next to "Send"
+private const val LONGEST_NAME = 10
+
+// Its name as in the settings of Android. null if the names don't tell the cards apart: "SIM 1" is better then.
+fun shortName(sim: Sim, all: List<Sim>): String? {
+    fun short(one: Sim) = one.name.trim().let { if (it.length > LONGEST_NAME) it.take(LONGEST_NAME - 1).trimEnd { c -> c.isHighSurrogate() || c.isWhitespace() } + "…" else it }
+    val names = all.map { short(it).lowercase() }
+    return if ("" in names || names.distinct().size < names.size) null else short(sim)
+}
+
 // isAccepted: false if Android refused at once. The message is saved as "Not sent" then.
 class Handed(val uri: Uri, val isAccepted: Boolean)
 

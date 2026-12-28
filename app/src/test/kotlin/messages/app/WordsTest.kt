@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import messages.app.data.Sim
 import messages.app.data.Stored
 import messages.app.data.Thing
 import messages.app.data.canAnswer
@@ -16,6 +17,7 @@ import messages.app.data.findLinks
 import messages.app.data.findReaction
 import messages.app.data.parseNotice
 import messages.app.data.places
+import messages.app.data.shortName
 import messages.app.data.simple
 import messages.app.data.tooOld
 import messages.app.ui.dayName
@@ -86,6 +88,17 @@ class WordsTest {
         assertEquals(listOf("각"), found("😀각", "각"))
         assertTrue(found("abc", "abcd").isEmpty())
         assertTrue(found("abc", "").isEmpty())
+    }
+
+    @Test
+    fun `SIM cards by name, or by number if the names are no help`() {
+        fun names(vararg names: String) = names.mapIndexed { i, name -> Sim(i + 7, i + 1, name) }.let { all -> all.map { shortName(it, all) } }
+        assertEquals(listOf("Work", "Elisa"), names(" Work ", "Elisa"))
+        assertEquals(listOf("Prepaid c…", "Home"), names("Prepaid card for trips", "Home"))
+        assertEquals(listOf(null, null), names("Elisa", "elisa"))
+        assertEquals(listOf(null, null), names("Work", " "))
+        // Only different where it is cut off
+        assertEquals(listOf(null, null), names("Telephone company one", "Telephone company two"))
     }
 
     @Test

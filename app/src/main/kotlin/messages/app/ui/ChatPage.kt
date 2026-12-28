@@ -86,6 +86,7 @@ import messages.app.data.Message
 import messages.app.data.Page
 import messages.app.data.Shelf
 import messages.app.data.Sim
+import messages.app.data.shortName
 import messages.app.data.State
 import messages.app.data.canAnswer
 import messages.app.data.findLinks
@@ -621,7 +622,7 @@ fun WritingRow(text: String, onText: (String) -> Unit, sims: List<Sim>, sim: Int
                         Modifier.clickable(role = Role.Button) { onSim(sims[(sims.indexOf(chosen) + 1) % sims.size].id) }
                             .semantics(mergeDescendants = true) { contentDescription = spoken }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
                         Alignment.Center,
-                    ) { Caps(stringResource(R.string.sim, chosen.slot), color = colors.onSurfaceVariant) }
+                    ) { Caps(shortName(chosen, sims) ?: stringResource(R.string.sim, chosen.slot), color = colors.onSurfaceVariant) }
                 }
                 if (text.isNotBlank()) {
                     Box(Modifier.clickable(role = Role.Button, onClick = onSend).heightIn(min = 48.dp).padding(horizontal = 14.dp), Alignment.Center) {
