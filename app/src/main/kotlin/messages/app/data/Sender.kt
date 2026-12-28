@@ -193,7 +193,8 @@ class Sender(private val context: Context, private val store: Store, private val
         return false
     }
 
-    private fun isOpen(time: Long) = "${Sms.DATE} = $time AND (${Sms.ERROR_CODE} IS NULL OR ${Sms.ERROR_CODE} = 0)"
+    // Nothing went wrong so far. Android itself writes -1 for that into every new message, not 0.
+    private fun isOpen(time: Long) = "${Sms.DATE} = $time AND (${Sms.ERROR_CODE} IS NULL OR ${Sms.ERROR_CODE} IN (0, -1))"
 
     private fun failed(uri: Uri, reason: Int, time: Long): Boolean =
         resolver.update(uri, contentValuesOf(Sms.TYPE to Sms.MESSAGE_TYPE_FAILED, Sms.ERROR_CODE to reason), isOpen(time), null) > 0

@@ -409,7 +409,8 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
             if (message.sent > 0) stringResource(R.string.sent) to fullTime(message.sent) else null,
             if (!message.isMine) stringResource(R.string.received) to fullTime(message.date) else if (message.sent <= 0) stringResource(R.string.message) to fullTime(message.date) else null,
             sim?.let { stringResource(R.string.sim, it.slot) to it.name },
-            if (message.error != 0) stringResource(R.string.error_number) to "${message.error}" else null,
+            // Android writes -1 if there is none
+            if (message.error > 0) stringResource(R.string.error_number) to "${message.error}" else null,
         )
         ActionBox(stringResource(R.string.details), null, { showsDetails = false }, listOf(Action(stringResource(R.string.close)) { showsDetails = false })) {
             for ((what, text) in lines) {
