@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The M of Montserrat SemiBold, as high as the G of Gallery -->
+<!-- A speech bubble with two lines of text, as in ic_notification. The rectangle is in the middle, the tail hangs below it -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -7,5 +7,6 @@
     android:viewportHeight="108">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M34.3 72V36H39.81L55.54 62.28H52.66L68.14 36H73.65L73.7 72H67.37L67.32 45.93H68.66L55.49 67.89H52.51L39.14 45.93H40.68V72Z" />
+        android:fillType="evenOdd"
+        android:pathData="M34,40h40v28h-22l-10,10v-10h-8zM42,48v4h24v-4zM42,56v4h15v-4z" />
 </vector>
