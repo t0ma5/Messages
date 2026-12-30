@@ -20,7 +20,8 @@ android {
         targetSdk = 37
         // Goes up with every build on GitHub, so each one installs over the one before
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toInt() ?: 1
-        versionName = "0.1.${versionCode}"
+        // A release can be made again under its old name. The number above still goes up, so phones take it as an update.
+        versionName = providers.environmentVariable("APP_VERSION").orNull ?: "0.1.${versionCode}"
     }
 
     signingConfigs {

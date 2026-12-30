@@ -69,7 +69,7 @@ Ideas from looking through the features and requests of QUIK, another SMS app. N
 On Android 17 a real message can stay without a sound too: the system mutes some by itself ("notification cooldown"), seen on the emulator for normal messages also before a restart. The app asks for the sound each time. See below for what helps.
 Notifications also come back when the app was force stopped in Android's settings and is opened again: from Android 15 on it is told the same as after a restart.
 
-After 0.1.16:
+On 31 December, in 0.1.16 too, which was made again under the same number by decision of the owner. Inside it has the number 17, so phones take it as an update:
 
 - **Conversations are known to Android** (`Shortcuts.kt`). Each notification says which conversation it belongs to. Android 15 and up then mutes it less often, for example right after a restart.
   It doesn't promise a sound for every message. How much it helps is not measured yet.

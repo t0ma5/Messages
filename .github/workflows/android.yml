@@ -8,9 +8,15 @@ on:
         description: "Publish it as a release, with the text of docs/RELEASE.md (from another branch than main: only a draft)"
         type: boolean
         default: false
+      version:
+        description: "Only to make a release again that is already out, such as 0.1.16. It takes the place of the old one. Empty: the next number"
+        default: ""
 
 permissions:
   contents: read
+
+env:
+  APP_VERSION: ${{ inputs.version || format('0.1.{0}', github.run_number) }}
 
 concurrency:
   group: android-${{ github.ref }}-${{ inputs.release }}
@@ -100,6 +106,9 @@ jobs:
             gradle/libs.versions.toml
             app/build.gradle.kts
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Check the version
+        run: |
+          [[ "$APP_VERSION" =~ ^0\.1\.[0-9]+$ ]]
       - name: Release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -124,7 +133,7 @@ jobs:
         run: |
           mkdir dist
           if [ "$KIND" = release ]; then END=""; else END="-test"; fi
-          cp "app/build/outputs/apk/$KIND/app-$KIND.apk" "dist/Messages_0.1.${GITHUB_RUN_NUMBER}$END.apk"
+          cp "app/build/outputs/apk/$KIND/app-$KIND.apk" "dist/Messages_$APP_VERSION$END.apk"
       - name: Check that the app can't go online
         run: |
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions dist/*.apk | tee permissions.txt
@@ -133,7 +142,7 @@ jobs:
       - name: Upload the APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Messages_0.1.${{ github.run_number }}
+          name: Messages_${{ env.APP_VERSION }}
           path: dist/*.apk
           if-no-files-found: error
 
@@ -163,7 +172,7 @@ jobs:
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: "*_0.1.${{ github.run_number }}"
+          pattern: "*_${{ env.APP_VERSION }}"
           merge-multiple: true
           path: files
       - name: Check the signature
@@ -175,7 +184,17 @@ jobs:
         env:
           # From another branch than main only a draft
           KIND: ${{ github.ref == 'refs/heads/main' && '--latest' || '--draft' }}
+          AGAIN: ${{ inputs.version }}
         run: |
-          version="0.1.$GITHUB_RUN_NUMBER"
+          version="$APP_VERSION"
           sed "s/VERSION/$version/g" docs/RELEASE.md > text.md
+          if [ -n "$AGAIN" ]; then
+            # In its place: the same page and the same link, with the new code, file and text
+            if [ "$KIND" != --latest ]; then echo "::error::Only from main"; exit 1; fi
+            gh release view "v$version" --json tagName -q .tagName
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/v$version" -f sha="$GITHUB_SHA" -F force=true -q .object.sha
+            gh release upload "v$version" files/*.apk --clobber
+            gh release edit "v$version" --title "$APP $version" --notes-file text.md --latest
+            exit 0
+          fi
           gh release create "v$version" files/*.apk --target "$GITHUB_SHA" --title "$APP $version" --notes-file text.md "$KIND"
