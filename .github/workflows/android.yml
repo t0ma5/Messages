@@ -50,7 +50,16 @@ jobs:
           key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
       - name: Tests
         timeout-minutes: 12
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: |
+          # They take about 2 minutes. If one hangs: where, and an end to it.
+          (
+            sleep 330
+            for id in $(jps -l | grep GradleWorkerMain | cut -d' ' -f1); do
+              jstack "$id" | grep -A70 -E '^"(Test worker|main|SDK|DefaultDispatcher|arch_disk|Instr)'
+              kill "$id"
+            done
+          ) &
+          ./gradlew testDebugUnitTest --no-daemon
       - name: Upload reports and pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

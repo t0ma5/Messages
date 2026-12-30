@@ -7,7 +7,7 @@
 5. **People in the share menu** — Share text from another app, and the people you write with can be picked right there. Android decides who comes first. It only fills in the field, nothing is sent before you press "Send". They also show up when you hold the icon of the app.
 6. **Not with the app lock** — Android keeps the names for this. While the app lock is on, it gets none, and those it had are taken back.
 
-**If you installed 0.1.16 on 30 December:** 4 to 6 were added on 31 December under the same number. Install it again to get them.
+**Had 0.1.16 already?** 4 to 6 were added later under the same number. Install it again to get them.
 
 For Android 11 and up, phones with arm64. Open the APK on the phone. It installs over an older version and keeps your settings. If Android refuses to make it the SMS app: open the app info, press the three dots, "Allow restricted settings", and try again.
 

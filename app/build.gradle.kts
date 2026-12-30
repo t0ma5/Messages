@@ -67,6 +67,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("screenshots", layout.buildDirectory.dir("screenshots").get().asFile.path)
     maxHeapSize = "3g"
     testLogging {
+        // Which one it was, if one hangs
+        events("started", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
