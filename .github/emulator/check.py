@@ -198,6 +198,15 @@ def open_shade(button):
     return found
 
 
+def clear_notices():
+    if not notices():
+        return
+    shell("cmd statusbar expand-notifications")
+    press("Clear all")
+    close_shade()
+    wait("the notifications to go", lambda: not notices())
+
+
 def close_shade():
     shell("cmd statusbar collapse")
     time.sleep(2)
@@ -315,6 +324,8 @@ def letters():
 
 
 def copies_code():
+    # Several would be folded into one, without the buttons
+    clear_notices()
     close_app()
     sms(DORA, "Your code is 482913")
     saved("Your code is 482913")
@@ -351,37 +362,44 @@ def copies_code_in_chat():
     see("Write a message", whole=True)
 
 
+def sounds():
+    """How often a notification of the app made a sound or shook the phone. Android writes that down itself."""
+    out = adb("logcat", "-b", "events", "-d", check=False)
+    found = re.findall(r"notification_alert\s*: \[([^\]]*)\]", out)
+    mine = [line.rsplit(f"|{APP}|", 1)[1].split(",") for line in found if f"|{APP}|" in line]
+    # After the name of the notification: shakes, sounds, blinks
+    return sum("1" in (one[1], one[2]) for one in mine)
+
+
+def forget_sounds():
+    adb("logcat", "-b", "events", "-c")
+
+
 def reacts():
     """A reaction of an iPhone: shown, but without a sound"""
+    clear_notices()
     close_app()
+    forget_sounds()
     sms(BEN, "Is this one loud?")
     saved("Is this one loud?")
-    notified()
-    if is_quiet():
-        raise Problem("A normal message is quiet")
-    start_app()
-    press("Is this one loud?", whole=False)
-    see("Write a message", whole=True)
-    close_app()
+    wait("a sound for a normal message", sounds)
+    clear_notices()
+    forget_sounds()
     sms(BEN, 'Liked "See you at six"')
     saved('Liked "See you at six"')
     notified()
-    if not is_quiet():
-        raise Problem("A reaction is loud")
-
-
-def is_quiet():
-    # "silent" is the group androidx puts those into that make no sound
-    out = shell("dumpsys notification --noredact")
-    mine = [part for part in out.split("NotificationRecord(")[1:] if f"pkg={APP} " in part.split("\n")[0]]
-    if not mine:
-        raise Problem("No notification to look at")
-    # Android 16 and up can put several into a group of its own, then only the first line still has the one of the app
-    return all("g:silent" in part or "groupKey=silent" in part for part in mine)
+    time.sleep(5)
+    if sounds():
+        raise Problem("A reaction made a sound")
+    shell("cmd statusbar expand-notifications")
+    see("to: See you at six")
+    picture("reaction")
+    close_shade()
 
 
 def answers():
     """An answer from the notification, while the app is closed"""
+    clear_notices()
     close_app()
     sms(ANNA, "Can you answer from here?")
     saved("Can you answer from here?")
@@ -492,10 +510,7 @@ def restarts():
     sms(DORA, "Swiped away before")
     saved("Swiped away before")
     notified()
-    shell("cmd statusbar expand-notifications")
-    press("Clear all")
-    close_shade()
-    wait("the notifications to go", lambda: not notices())
+    clear_notices()
     sms(CARL, "Not read before")
     saved("Not read before")
     notified()
@@ -509,7 +524,8 @@ def restarts():
     time.sleep(40)
     shell("wm dismiss-keyguard", check=False)
     notified(60)
-    if not is_quiet():
+    time.sleep(5)
+    if sounds():
         raise Problem("It came back with a sound")
     shell("cmd statusbar expand-notifications")
     see("Not read before")
@@ -520,12 +536,13 @@ def restarts():
     sms(BEN, "Good morning after the restart")
     saved("Good morning after the restart", seconds=90)
     wait("two notifications", lambda: len(notices()) >= 2)
-    if is_quiet():
-        raise Problem("The new message is quiet")
+    wait("a sound for the new message", sounds)
 
 
 def keep_log(name):
     (RESULTS / f"log {name}.txt").write_text(adb("logcat", "-d", timeout=120, check=False), encoding="utf-8")
+    alerts = [line for line in adb("logcat", "-b", "events", "-d", check=False).splitlines() if "notification_" in line and APP in line]
+    (RESULTS / f"notifications {name}.txt").write_text("\n".join(alerts), encoding="utf-8")
     crash = adb("logcat", "-b", "crash", "-d", check=False)
     CRASHES.extend(part for part in crash.split("FATAL EXCEPTION")[1:] if f"Process: {APP}" in part)
 
