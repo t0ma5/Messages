@@ -410,6 +410,32 @@ def forget_sounds():
     adb("logcat", "-b", "events", "-c")
 
 
+def is_conversation():
+    """Whether the app told Android which conversation its last notification belongs to"""
+    lines = [line for line in about_notices() if "notification_enqueue" in line]
+    return bool(lines) and re.search(r"shortcut=\d+", lines[-1]) is not None
+
+
+def known_people():
+    """How many conversations Android keeps for its share menu"""
+    return shell("dumpsys shortcut").count(f"packageName={APP}")
+
+
+def share_menu():
+    """Android knows the conversations, until the app lock is turned on"""
+    if not known_people():
+        raise Problem("Android knows no conversation")
+    shell("locksettings set-pin 1234")
+    try:
+        open_settings()
+        tap(switch_of("App lock"))
+        if not switch_of("App lock").is_checked:
+            raise Problem("The app lock didn't go on")
+        wait("Android to forget the conversations", lambda: not known_people())
+    finally:
+        shell("locksettings clear --old 1234", check=False)
+
+
 def reacts():
     """A reaction of an iPhone: shown, but without a sound"""
     clear_notices()
@@ -418,6 +444,8 @@ def reacts():
     sms(BEN, "Is this one loud?")
     saved("Is this one loud?")
     must_be("loud")
+    if not is_conversation():
+        raise Problem("Android wasn't told which conversation it is")
     clear_notices()
     forget_sounds()
     sms(BEN, 'Liked "See you at six"')
@@ -624,6 +652,8 @@ def main():
             ("Quiet reactions", reacts),
             ("List of unread ones", unread),
             ("Phone number in a message", numbers),
+            # The last one: it leaves the app lock on
+            ("Share menu and app lock", share_menu),
         ]
         sending = [
             ("Reply from the notification", answers),

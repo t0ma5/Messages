@@ -156,7 +156,7 @@
     <!-- Settings -->
     <string name="privacy">Privacy</string>
     <string name="app_lock">App lock</string>
-    <string name="app_lock_note">Asks for your fingerprint, face or PIN after a minute in the background. Notifications then only say that there is a message, without \"Reply\" and \"Copy code\".</string>
+    <string name="app_lock_note">Asks for your fingerprint, face or PIN after a minute in the background. Notifications then only say that there is a message, without \"Reply\" and \"Copy code\", and the people you write with are not in Android\'s share menu.</string>
     <string name="lock_on">The app locks after a minute in the background</string>
     <string name="lock_off">App lock is off</string>
     <string name="lock_impossible">Set a screen lock on this phone first</string>

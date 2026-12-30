@@ -61,7 +61,7 @@ class Notifications(private val app: MessagesApp) {
             style.addMessage(shown(message), message.date, Person.Builder().setName(name.ifEmpty { app.getString(R.string.unknown) }).build())
         }
 
-        val builder = builder(MESSAGES, thread).setStyle(style).setCategory(NotificationCompat.CATEGORY_MESSAGE).setWhen(newest.date)
+        val builder = builder(MESSAGES, thread).setShortcutId(app.shortcuts.publish(thread, people)).setStyle(style).setCategory(NotificationCompat.CATEGORY_MESSAGE).setWhen(newest.date)
             // On the lock screen, if Android is set to hide what is in it
             .setPublicVersion(builder(MESSAGES, thread).setContentTitle(app.getString(R.string.new_message_arrived)).build())
         findCode(newest.text)?.let { code ->
@@ -153,6 +153,7 @@ class Notifications(private val app: MessagesApp) {
 
     // The app lock was turned on: what is there already tells too much. Something is still waiting, so it only loses its words, without a sound.
     fun hide() {
+        app.shortcuts.clear()
         for (shown in manager.activeNotifications) {
             val tag = shown.tag ?: continue
             val thread = tag.removePrefix("problem ").toLongOrNull() ?: continue

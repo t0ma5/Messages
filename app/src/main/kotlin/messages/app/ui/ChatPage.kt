@@ -629,6 +629,7 @@ private fun Writing(app: MessagesApp, access: Access, messages: Messages, thread
                     }
                 })
                 io { app.store.saveDraft(thread, address) }
+                if (uri != null) io { app.shortcuts.publish(now ?: thread) }
                 if (now != null && now != thread && isShown) moved(now, text)
             }
         }

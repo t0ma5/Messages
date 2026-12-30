@@ -66,8 +66,17 @@ Ideas from looking through the features and requests of QUIK, another SMS app. N
 - **"Copy code" in the conversation**, below the newest message with a code, among the last 20. Older codes don't work any more. The same rules as in the notification, and the copied code is marked as sensitive too.
 - **Reactions make no sound**, always, without a setting. Whether it is one is decided by the message that has just arrived, not by the newest one: a real message at the same moment still makes its sound.
 
-On Android 17 a real message can stay without a sound too: the system mutes some by itself ("notification cooldown"), seen on the emulator for normal messages also before a restart. The app asks for the sound each time.
+On Android 17 a real message can stay without a sound too: the system mutes some by itself ("notification cooldown"), seen on the emulator for normal messages also before a restart. The app asks for the sound each time. See below for what helps.
 Notifications also come back when the app was force stopped in Android's settings and is opened again: from Android 15 on it is told the same as after a restart.
+
+After 0.1.16:
+
+- **Conversations are known to Android** (`Shortcuts.kt`). Each notification says which conversation it belongs to. Android 15 and up then mutes it less often, for example right after a restart.
+  It doesn't promise a sound for every message. How much it helps is not measured yet.
+- **People in the share menu**, and when the icon of the app is held: those who wrote or were written to last. Only text can be shared to them, and it only goes into the field.
+  Companies with a name instead of a number, and groups, are not in the share menu, as nothing can be sent to them.
+- Android keeps the names for this. So with the app lock on nothing is given, and what was there is taken back. Deleting a conversation takes it back too.
+  A person put on the home screen by hand stays there until it is removed by hand.
 
 Looked at and left out: scheduled messages (Android may delay them, and nothing goes out while the phone is off), blocked words, automatic deletion of old messages, a widget, signatures, themes for each contact.
 
@@ -174,7 +183,7 @@ With one, only this app can read it, so an export asks each time.
 
 `.github/workflows/emulator.yml` tries a release on Android 11 and 17, only when started by hand. It takes the APK from the releases and builds nothing.
 `.github/emulator/check.py` presses what is on the screen, as a person would, and the emulator gets made-up SMS: updating, receiving, "Copy code", "Reply", unread ones, phone
-numbers, sending, airplane mode, a restart. The table with the results is on the page of the run, the pictures are below it.
+numbers, sending, airplane mode, a restart, the share menu with the app lock. The table with the results is on the page of the run, the pictures are below it.
 
 ```
 gh workflow run emulator.yml -R t0ma5/Messages --ref main
@@ -203,6 +212,7 @@ Run it after each release that changes sending, receiving or notifications.
 | Sending MMS, group messages to all | later, only if missed |
 | Copy a code | yes, from the notification and in the conversation |
 | Notifications after a restart | yes, without a sound |
+| People in Android's share menu | yes, not with the app lock on |
 | Blocked numbers | yes, Android's list |
 | Phone numbers in messages can be pressed | yes, with a country or a 0 at the beginning |
 | Only unread ones | yes |

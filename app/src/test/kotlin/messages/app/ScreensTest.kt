@@ -10,6 +10,7 @@ import android.app.role.RoleManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.time.Duration
 import messages.app.data.parseNotice
@@ -491,6 +494,58 @@ class ScreensTest {
         val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
         assertEquals("739205", clip.getItemAt(0).text.toString())
         assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
+    }
+
+    @Test
+    fun `Android knows the people, but not while the app is locked`() {
+        waitForText("Great. The way")
+        shadowOf(app).grantPermissions(POST_NOTIFICATIONS)
+        val people = app.getSystemService(ShortcutManager::class.java)
+        val notes = app.getSystemService(NotificationManager::class.java)
+        val anna = FakeTelephony.threadOf(listOf(ANNA))
+        app.notifications.arrived(anna)
+        assertEquals("$anna", notes.activeNotifications.single().notification.shortcutId)
+        val shortcut = people.dynamicShortcuts.single()
+        assertEquals("$anna", shortcut.id)
+        assertTrue(shortcut.shortLabel.toString().startsWith("+358"))
+        assertEquals(1, shortcut.categories!!.size)
+
+        // Nobody can write to a name or to a whole group
+        for (some in listOf(listOf("Posti"), listOf(ANNA, BEN))) {
+            val thread = FakeTelephony.threadOf(some)
+            assertEquals("$thread", app.shortcuts.publish(thread))
+            assertTrue(people.dynamicShortcuts.single { it.id == "$thread" }.categories.isNullOrEmpty())
+        }
+
+        rule.runOnUiThread { app.settings.lock = true }
+        app.notifications.hide()
+        assertTrue(people.dynamicShortcuts.isEmpty())
+        assertNull(notes.activeNotifications.single().notification.shortcutId)
+        app.notifications.arrived(anna)
+        assertNull(app.shortcuts.publish(anna))
+        assertTrue(people.dynamicShortcuts.isEmpty())
+    }
+
+    @Test
+    fun `text shared to a person`() {
+        waitForText("Great. The way")
+        fun share(thread: Long, text: String) = rule.runOnUiThread {
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SHORTCUT_ID, "$thread")
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent)
+        }
+        share(FakeTelephony.threadOf(listOf(ANNA)), "Look at this")
+        waitForText("Yes, bringing cake")
+        waitForText("Look at this")
+        // Only in the field, not sent
+        rule.onNode(hasSetTextAction() and hasText("Look at this")).assertExists()
+
+        // The conversation is gone: the text is not
+        share(9_999, "Still here")
+        waitFor { rule.onAllNodesWithContentDescription("Name or number").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Name or number").performTextInput("0401234567")
+        waitForText("Send to")
+        rule.onNodeWithText("Send to", substring = true).performClick()
+        waitForText("Still here")
     }
 
     @Test

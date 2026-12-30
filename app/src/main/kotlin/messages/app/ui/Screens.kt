@@ -115,7 +115,9 @@ fun AppScreens(app: MessagesApp, start: Start?, onStarted: (Start) -> Unit) {
         if (start == null || !access.canRead) return@LaunchedEffect
         val to = start.request?.to.orEmpty()
         val place = when {
-            start.thread != null -> Place.Chat(start.thread)
+            // Not if the conversation is gone meanwhile: the shared text would be lost
+            start.thread != null && (start.request == null || !io { app.store.addressesOf(start.thread) }.isNullOrEmpty()) ->
+                Place.Chat(start.thread, start.request?.text.orEmpty())
             // One person: the conversation with what was said before
             to.size == 1 -> io { app.store.threadOf(to) }?.let { Place.Chat(it, start.request?.text.orEmpty()) } ?: Place.New(to, start.request?.text.orEmpty())
             else -> Place.New(to, start.request?.text.orEmpty())

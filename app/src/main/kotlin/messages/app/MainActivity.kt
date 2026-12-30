@@ -58,7 +58,9 @@ class MainActivity : ComponentActivity() {
     private fun read(intent: Intent) {
         // Opened from the list of recent apps: that was then
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val thread = intent.getLongExtra(EXTRA_THREAD, -1).takeIf { it >= 0 }
+        // Someone from the share menu, see Shortcuts
+        val chosen = if (intent.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.toLongOrNull() else null
+        val thread = chosen ?: intent.getLongExtra(EXTRA_THREAD, -1).takeIf { it >= 0 }
         val request = readRequest(intent)
         if (thread != null || request != null) start = Start(thread, request)
     }

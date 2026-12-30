@@ -48,6 +48,8 @@ class MessagesApp : Application() {
         private set
     lateinit var lock: AppLock
         private set
+    lateinit var shortcuts: Shortcuts
+        private set
 
     // The conversation on the screen right now: what arrives there needs no notification
     @Volatile
@@ -78,6 +80,7 @@ class MessagesApp : Application() {
                 }
             }
         }
+        shortcuts = Shortcuts(this)
         notifications = Notifications(this)
         lock = AppLock(this, settings)
         registerActivityLifecycleCallbacks(lock)

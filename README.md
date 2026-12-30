@@ -17,12 +17,13 @@ Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. N
 - **Unread**: a list of only the conversations with new messages, in the menu.
 - **Notifications**: answer, mark as read, and copy a login code with one press. After the phone was restarted, those you have not read or swiped away come back, without a sound.
 - **Login codes** have a "Copy code" button in the conversation too, below the newest one.
+- **Share menu**: when you share text from another app, Android can offer the people you write with. It only fills in the field, you press "Send". Android keeps their names for that, so with the app lock on they are not there.
 - **Unknown senders**, if you turn it on: who is not in your contacts and never got a message from you goes to a list of their own, without notifications. Login codes are still shown.
 - **Reactions of iPhones** are shown as "👍 to: See you at six" instead of 'Liked "See you at six"', and make no sound. English ones only.
 - **Search** in all conversations or in one. "jose" finds "José" too, and the other way round.
 - **Delete with undo** for 5 seconds. After that a message is gone for good.
 - **Block** numbers with the list of the phone.
-- **App lock**, if you turn it on: asks for your fingerprint, face or PIN after a minute in the background. Notifications then only say that there is a message, without "Reply" and "Copy code".
+- **App lock**, if you turn it on: asks for your fingerprint, face or PIN after a minute in the background. Notifications then only say that there is a message, without "Reply" and "Copy code", and Android's share menu doesn't show the people you write with.
 - **Automatic backup**, if you choose a folder: once a day if messages came or went. The newest 5 files stay.
 - **Password for backups**, if you set one: encrypts the automatic backups from then on, and exports if you like (AES-256). If you forget it, nobody can open those files any more. Without a password everyone who has a file can read it.
 - **Export and import**: writes a JSON file that some other SMS apps can read too, and reads that and the XML of SMS Backup & Restore. A file with a password can only be read by this app.
