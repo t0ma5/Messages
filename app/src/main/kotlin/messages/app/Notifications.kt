@@ -48,7 +48,7 @@ class Notifications(private val app: MessagesApp) {
         val unread = app.store.unreadMessages(thread, isGroup)
         val newest = unread.lastOrNull() ?: return app.settings.tell(listOf(thread), false)
         if (app.settings.lock) {
-            tell(thread, locked(thread, newest.date), isSilent)
+            tell(thread, locked(thread, newest.date).from(people, unread), isSilent)
             return
         }
         val names = people.associateWith { app.contacts.nameNow(it) ?: readable(it) }
@@ -71,7 +71,15 @@ class Notifications(private val app: MessagesApp) {
         if (address != null && canAnswer(address)) builder.addAction(reply(thread, address))
         builder.addAction(action(R.string.mark_read, intent(NotificationReceiver.READ, thread), thread, NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ))
         // The app lock may have been turned on meanwhile
-        tell(thread, if (app.settings.lock) locked(thread, newest.date) else builder, isSilent)
+        tell(thread, (if (app.settings.lock) locked(thread, newest.date) else builder).from(people, unread), isSilent)
+    }
+
+    // Do Not Disturb can let favorites or contacts through. Android looks for them by these numbers, not by the names. It shows them nowhere,
+    // so they are there with the app lock too.
+    private fun NotificationCompat.Builder.from(people: List<String>, unread: List<Message>): NotificationCompat.Builder {
+        val senders = unread.map { it.address.ifEmpty { people.singleOrNull().orEmpty() } }.distinct().filter(::canAnswer)
+        for (address in senders) addPerson(Person.Builder().setUri(Uri.fromParts("tel", address, null).toString()).build())
+        return this
     }
 
     private fun tell(thread: Long, builder: NotificationCompat.Builder, isSilent: Boolean) {

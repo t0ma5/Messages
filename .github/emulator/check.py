@@ -436,6 +436,28 @@ def share_menu():
         shell("locksettings clear --old 1234", check=False)
 
 
+def stars():
+    """A star is kept in Android's own store, and has a page"""
+    open_chat("Are you coming tonight?")
+    x, y = see("Are you coming tonight?").middle
+    shell(f"input swipe {x} {y} {x} {y} 900")
+    press("Star")
+    see("· Starred")
+    picture("star")
+    if "locked=1" not in shell("content query --uri content://sms --projection locked:body"):
+        raise Problem("Android has no star")
+    start_app()
+    press("Menu")
+    press("Starred")
+    see("Are you coming tonight?")
+    picture("starred")
+
+
+def tells_the_number():
+    """Do Not Disturb finds favorites by the number in the notification"""
+    return re.search(r"android\.people\.list=", shell("dumpsys notification --noredact")) is not None
+
+
 def reacts():
     """A reaction of an iPhone: shown, but without a sound"""
     clear_notices()
@@ -446,6 +468,8 @@ def reacts():
     must_be("loud")
     if not is_conversation():
         raise Problem("Android wasn't told which conversation it is")
+    if not tells_the_number():
+        raise Problem("Do Not Disturb can't know who it is from")
     clear_notices()
     forget_sounds()
     sms(BEN, 'Liked "See you at six"')
@@ -649,6 +673,7 @@ def main():
             ("Receive other letters", letters),
             ("Copy code", copies_code),
             ("Copy code in the conversation", copies_code_in_chat),
+            ("Star a message", stars),
             ("Quiet reactions", reacts),
             ("List of unread ones", unread),
             ("Phone number in a message", numbers),

@@ -78,6 +78,13 @@ Later that day, in 0.1.16 too, which was made again under the same number by dec
 - Android keeps the names for this. So with the app lock on nothing is given, and what was there is taken back. Deleting a conversation takes it back too.
   A person put on the home screen by hand stays there until it is removed by hand.
 
+- **Favorites get through Do Not Disturb**, if Android is set so. It looks for them by the number (`tel:`) in the notification, and there was only a name. Found in a report about Goodwy's Messages.
+  The number is in the notification with the app lock on too, but Android shows it nowhere.
+- **Stars** for messages: in the menu of a message, "Starred" below it, and a page in the main menu as long as there are any. Android's store has a place for it, the column `locked`, so nothing is kept in
+  the app, and other SMS apps may show it too. Export, import and the automatic backup have it. Only the SMS app can set one. Deleting a message or a conversation takes its stars along, with the usual "Undo".
+
+Ideas from Goodwy's Messages, looked through on the same day, that were left out: sorting into promotions and transactions, suggested answers, previews of links, colors. No code was taken over.
+
 Looked at and left out: scheduled messages (Android may delay them, and nothing goes out while the phone is off), blocked words, automatic deletion of old messages, a widget, signatures, themes for each contact.
 
 Taken over from Gallery and Contacts, not asked again: the name of the package, Android 11 and up, new code instead of a fork,
@@ -110,12 +117,13 @@ AGPL-3.0, tests on GitHub.
 | Conversation | Name, call (opens the phone app), menu. Messages by day, time below the last of a group. Field and "Send" at the bottom, the name of the SIM beside it if there are two ("SIM 1" if the names are the same or missing), a press changes it. From 2 parts on: "2 messages" |
 | New message | Name or number, contacts below while typing. Several people: each gets an SMS of their own, and the page says so |
 | Unread | Like the list of messages, only those with new ones. In the menu if there are any |
+| Starred | The messages with a star, of all conversations. A press opens the conversation there. In the menu if there are any |
 | Group message (MMS) | The name of the sender above each message. Instead of the field: "Write to one person", as an answer to all would be an MMS |
 | Unknown senders | Like the list of messages. Only if turned on |
 | Settings | Notifications (opens Android's page, also for the lock screen), wait before sending, unknown senders apart, delivery reports, blocked numbers, app lock, light theme, automatic backup, password for backups, export, import, updates, licences, source |
 
-Main menu: Select, Unread (if there are any), Archive, Unknown senders (if turned on), Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
-Long press on a message: Copy, Select text, Share, Details, Delete.
+Main menu: Select, Unread and Starred (if there are any), Archive, Unknown senders (if turned on), Settings. Menu of a conversation: Search, Mute, Pin, Archive, Add to contacts, Block, Delete.
+Long press on a message: Copy, Select text, Share, Star, Details, Delete.
 
 ## How the hard parts work
 
@@ -183,7 +191,7 @@ With one, only this app can read it, so an export asks each time.
 
 `.github/workflows/emulator.yml` tries a release on Android 11 and 17, only when started by hand. It takes the APK from the releases and builds nothing.
 `.github/emulator/check.py` presses what is on the screen, as a person would, and the emulator gets made-up SMS: updating, receiving, "Copy code", "Reply", unread ones, phone
-numbers, sending, airplane mode, a restart, the share menu with the app lock. The table with the results is on the page of the run, the pictures are below it.
+numbers, sending, airplane mode, a restart, stars, the share menu with the app lock. The table with the results is on the page of the run, the pictures are below it.
 
 ```
 gh workflow run emulator.yml -R t0ma5/Messages --ref main
@@ -216,6 +224,8 @@ Run it after each release that changes sending, receiving or notifications.
 | Blocked numbers | yes, Android's list |
 | Phone numbers in messages can be pressed | yes, with a country or a 0 at the beginning |
 | Only unread ones | yes |
+| Stars | yes |
+| Favorites get through Do Not Disturb | yes |
 | Unknown senders apart, without notifications | yes, a setting |
 | Blocked words, spam folder | later |
 | Swipe to delete, to mark as unread | yes |

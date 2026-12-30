@@ -71,8 +71,7 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
         }
     }
     val today = LocalDate.now()
-    // Bright and a little heavier: a gray behind it would make it harder to read
-    val mark = SpanStyle(MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+    val mark = mark()
     Column(Modifier.fillMaxSize().statusBarsPadding().besideCutout()) {
         SearchRow(words, { words = it }, stringResource(R.string.search), stringResource(R.string.close_search), back)
         val messages = found?.filterNot { app.library.isHidden(it.message) }
@@ -88,29 +87,39 @@ fun FindPage(app: MessagesApp, thread: Long?, open: (Place) -> Unit, back: () ->
                         }
                     }
                 }
-                items(messages.orEmpty(), { "${it.message.key.isMms} ${it.message.key.id}" }) { one ->
-                    val message = one.message
-                    Column(Modifier.fillMaxWidth()) {
-                        HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            Modifier.clickable { open(Place.Chat(message.thread, date = message.date)) }.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp),
-                            Arrangement.spacedBy(14.dp),
-                        ) {
-                            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                                Name(app.contacts.name(one.addresses), asked, mark, 1)
-                                Text(
-                                    remember(message.text, asked, mark) { marked(around(message.text, asked), asked, mark) },
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            Caps(
-                                shortTime(message.date, today, stringResource(R.string.yesterday)), Modifier.padding(top = 4.dp),
-                                MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                items(messages.orEmpty(), { "${it.message.key.isMms} ${it.message.key.id}" }) { one -> FoundRow(app, one, asked, today, open) }
             }
+        }
+    }
+}
+
+// Bright and a little heavier: a gray behind it would make it harder to read
+@Composable
+private fun mark() = SpanStyle(MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+
+// One message out of a conversation. A press opens it there. words: marked in it, or empty.
+@Composable
+fun FoundRow(app: MessagesApp, one: Found, words: String, today: LocalDate, open: (Place) -> Unit) {
+    val message = one.message
+    val mark = mark()
+    val text = message.text.ifEmpty { stringResource(R.string.picture_message) }
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider(Modifier.padding(horizontal = SidePadding), color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            Modifier.clickable { open(Place.Chat(message.thread, date = message.date)) }.fillMaxWidth().padding(horizontal = SidePadding, vertical = 14.dp),
+            Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                Name(app.contacts.name(one.addresses), words, mark, 1)
+                Text(
+                    remember(text, words, mark) { marked(around(text, words), words, mark) },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Caps(
+                shortTime(message.date, today, stringResource(R.string.yesterday)), Modifier.padding(top = 4.dp),
+                MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

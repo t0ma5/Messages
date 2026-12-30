@@ -40,6 +40,10 @@ class Library(private val context: Context, private val scope: CoroutineScope, p
     // Goes up with each change, so that an open conversation is read again
     var version by mutableIntStateOf(0)
         private set
+
+    // Whether any message has a star
+    var hasStarred by mutableStateOf(false)
+        private set
     private var removals by mutableStateOf<List<Removal>>(emptyList())
     private val changes = Channel<Unit>(Channel.CONFLATED)
     private var isWatching = false
@@ -80,14 +84,15 @@ class Library(private val context: Context, private val scope: CoroutineScope, p
         // An open conversation doesn't wait for the whole list
         version++
         val read = try {
-            settings.separatesStrangers.let { on -> withContext(Dispatchers.IO) { store.conversations(on) } }
+            settings.separatesStrangers.let { on -> withContext(Dispatchers.IO) { store.conversations(on) to store.hasStarred() } }
         } catch (e: RuntimeException) {
             // Access can be taken away at any moment. What was read before stays on the screen.
             Log.e("Messages", "The list could not be read", e)
             return
         }
-        all = read
-        contacts.load(read.flatMap { it.addresses })
+        all = read.first
+        hasStarred = read.second
+        contacts.load(read.first.flatMap { it.addresses })
     }
 
     // Without what was just deleted, pinned ones first

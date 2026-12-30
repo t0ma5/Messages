@@ -6,6 +6,7 @@ import android.Manifest.permission.READ_SMS
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.Person
 import android.app.role.RoleManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -14,6 +15,7 @@ import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.net.Uri
 import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Telephony.Sms
@@ -510,6 +512,10 @@ class ScreensTest {
         assertTrue(shortcut.shortLabel.toString().startsWith("+358"))
         assertEquals(1, shortcut.categories!!.size)
 
+        // Android looks for favorites by the number, for Do Not Disturb
+        fun numbers() = notes.activeNotifications.single().notification.extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)!!.map { Uri.parse(it.uri).schemeSpecificPart }
+        assertEquals(listOf(ANNA), numbers())
+
         // Nobody can write to a name or to a whole group
         for (some in listOf(listOf("Posti"), listOf(ANNA, BEN))) {
             val thread = FakeTelephony.threadOf(some)
@@ -522,8 +528,43 @@ class ScreensTest {
         assertTrue(people.dynamicShortcuts.isEmpty())
         assertNull(notes.activeNotifications.single().notification.shortcutId)
         app.notifications.arrived(anna)
+        assertEquals(listOf(ANNA), numbers())
         assertNull(app.shortcuts.publish(anna))
         assertTrue(people.dynamicShortcuts.isEmpty())
+    }
+
+    @Test
+    fun `a star for a message`() {
+        waitForText("Great. The way")
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Starred").assertDoesNotExist()
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+
+        rule.onNodeWithText("Great. The way", substring = true).performClick()
+        waitForText("Are you coming at six?")
+        fun star(entry: String) {
+            rule.onNodeWithText("Are you coming at six?").performTouchInput { longClick() }
+            rule.onNodeWithText(entry).performClick()
+        }
+        star("Star")
+        waitForText("· Starred")
+        picture("starred-message")
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitFor { app.library.hasStarred }
+        rule.onNodeWithContentDescription("Menu").performClick()
+        rule.onNodeWithText("Starred").performClick()
+        waitForText("Are you coming at six?")
+        picture("starred")
+
+        // Opens the message in its conversation. Without a star it is gone from the page.
+        rule.onNodeWithText("Are you coming at six?").performClick()
+        waitForText("Yes, bringing cake")
+        // On: with a dot
+        star("Star  •")
+        waitFor { rule.onAllNodesWithText("· Starred", substring = true).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitForText("Nothing starred")
     }
 
     @Test
@@ -531,7 +572,10 @@ class ScreensTest {
         waitForText("Great. The way")
         fun share(thread: Long, text: String) = rule.runOnUiThread {
             val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SHORTCUT_ID, "$thread")
+            val first = rule.activity.intent
             InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(rule.activity, intent)
+            // The test finds the page by what it was opened with. Otherwise it waits forever for it to close.
+            rule.activity.intent = first
         }
         share(FakeTelephony.threadOf(listOf(ANNA)), "Look at this")
         waitForText("Yes, bringing cake")

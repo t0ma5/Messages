@@ -42,6 +42,8 @@ sealed interface Place {
 
     data class Find(val thread: Long? = null) : Place
 
+    data object Starred : Place
+
     data object Settings : Place
 
     data object Licences : Place
@@ -59,6 +61,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
                 is Place.Chat -> "chat ${it.thread}"
                 is Place.New -> "new"
                 is Place.Find -> "find ${it.thread ?: ""}"
+                Place.Starred -> "starred"
                 Place.Settings -> "settings"
                 Place.Licences -> "licences"
             }
@@ -74,6 +77,7 @@ private val PlaceSaver = listSaver<List<Place>, String>(
                 "chat" -> if (thread == null) Place.Home else Place.Chat(thread)
                 "new" -> Place.New()
                 "find" -> Place.Find(thread)
+                "starred" -> Place.Starred
                 "settings" -> Place.Settings
                 "licences" -> Place.Licences
                 else -> Place.Home
@@ -164,6 +168,7 @@ fun AppScreens(app: MessagesApp, start: Start?, onStarted: (Start) -> Unit) {
                 is Place.Chat -> ChatPage(app, access, messages, place, ::open, { change(places.dropLast(1) + it) }, ::back)
                 is Place.New -> NewPage(app, access, messages, place, { change(places.dropLast(1) + it) }, ::back)
                 is Place.Find -> FindPage(app, place.thread, ::open, ::back)
+                Place.Starred -> StarredPage(app, ::open, ::back)
                 Place.Settings -> SettingsPage(app, access, messages, { open(Place.Licences) }, ::back)
                 Place.Licences -> LicencesPage(::back)
             }

@@ -148,6 +148,7 @@ fun ConversationPage(app: MessagesApp, access: Access, messages: Messages, shelf
                     listOfNotNull(
                         if (list.isNullOrEmpty()) null else Choice(R.string.select) { chosen = emptySet() },
                         if (list.orEmpty().any { it.unread > 0 }) Choice(R.string.only_unread) { open(Place.Unread) } else null,
+                        if (access.canRead && app.library.hasStarred) Choice(R.string.starred) { open(Place.Starred) } else null,
                         if (access.canRead) Choice(R.string.archive) { open(Place.Archive) } else null,
                         if (access.canRead && settings.separatesStrangers) Choice(R.string.strangers) { open(Place.Strangers) } else null,
                         Choice(R.string.settings) { open(Place.Settings) },

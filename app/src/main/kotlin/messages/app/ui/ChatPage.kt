@@ -339,7 +339,7 @@ private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, me
         Column(Modifier.fillMaxWidth(0.84f).align(if (message.isMine) Alignment.End else Alignment.Start), horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
             Bubble(app, access, messages, message, country, open) { showsTime = !showsTime }
             if (code != null) LineButton(stringResource(R.string.copy_code), { copy(app, code, isSecret = true) }, Modifier.padding(vertical = 6.dp))
-            if (isLast || showsTime || message.state == State.FAILED || message.state == State.SENDING) StateRow(app, access, message)
+            if (isLast || showsTime || message.isStarred || message.state == State.FAILED || message.state == State.SENDING) StateRow(app, access, message)
         }
     }
 }
@@ -352,7 +352,9 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
     var showsDetails by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf<Link?>(null) }
+    val scope = rememberCoroutineScope()
     val deleted = stringResource(R.string.message_deleted)
+    val notStarred = stringResource(R.string.not_starred)
     val cantOpen = stringResource(R.string.cant_open)
     val spoken = "${if (message.isMine) stringResource(R.string.you) else app.contacts.name(message.address)}, ${clock(message.date)}"
     // The border tells whose it is, together with the side
@@ -387,6 +389,9 @@ private fun Bubble(app: MessagesApp, access: Access, messages: Messages, message
                     val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message.text)
                     app.open(Intent.createChooser(intent, null))
                 } else null,
+                Choice(R.string.star, message.isStarred) {
+                    if (access.needSmsApp()) scope.launch { if (io { app.store.star(message.key, !message.isStarred) } != true) messages.show(notStarred) }
+                },
                 Choice(R.string.details) { showsDetails = true },
                 Choice(R.string.delete, divider = true) {
                     if (access.needSmsApp()) messages.showRemoval(app, app.library.remove(setOf(message.key)), deleted)
@@ -496,6 +501,7 @@ private fun withLinks(text: String, country: String, onLink: (Link) -> Unit) = b
 private fun StateRow(app: MessagesApp, access: Access, message: Message) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val starred = if (message.isStarred) stringResource(R.string.starred) else null
     if (message.state != State.FAILED) {
         val state = when (message.state) {
             State.SENDING -> stringResource(R.string.sending)
@@ -503,7 +509,7 @@ private fun StateRow(app: MessagesApp, access: Access, message: Message) {
             State.DELIVERED -> stringResource(R.string.delivered)
             else -> null
         }
-        Caps(listOfNotNull(clock(message.date), state).joinToString(" · "), Modifier.padding(top = 4.dp), MaterialTheme.typography.labelSmall, colors.onSurfaceVariant)
+        Caps(listOfNotNull(clock(message.date), state, starred).joinToString(" · "), Modifier.padding(top = 4.dp), MaterialTheme.typography.labelSmall, colors.onSurfaceVariant)
         return
     }
     val reason = when (message.error) {
@@ -512,7 +518,7 @@ private fun StateRow(app: MessagesApp, access: Access, message: Message) {
         else -> null
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Caps(listOfNotNull(stringResource(R.string.not_sent), reason).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = colors.error)
+        Caps(listOfNotNull(stringResource(R.string.not_sent), reason, starred).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = colors.error)
         // A picture message of another app can't be sent from here
         if (!message.key.isMms) {
             Box(

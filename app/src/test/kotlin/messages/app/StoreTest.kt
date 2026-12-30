@@ -309,6 +309,35 @@ class StoreTest {
     }
 
     @Test
+    fun `stars are in Android's store and in a backup`() {
+        val sms = Key(false, FakeTelephony.sms(ANNA, "The door code", 1_700_000_000_000))
+        val mms = Key(true, FakeTelephony.mms(listOf(ANNA, BEN), BEN, "The address", 1_700_000_100_000))
+        FakeTelephony.sms(ANNA, "Nothing special", 1_700_000_200_000)
+        assertFalse(app.store.hasStarred())
+        val before = app.store.mark()
+        assertTrue(app.store.star(sms, true))
+        assertTrue(app.store.star(mms, true))
+        assertTrue(app.store.hasStarred())
+        // So that the next automatic backup has them
+        assertNotEquals(before, app.store.mark())
+        assertEquals(listOf(mms, sms), app.store.starred().map { it.message.key })
+        assertEquals(listOf("The address", "The door code"), app.store.starred().map { it.message.text })
+        assertTrue(app.store.starred().all { it.message.isStarred })
+        assertEquals(listOf(ANNA, BEN), app.store.starred().first().addresses)
+
+        val file = Uri.fromFile(File(app.cacheDir, "stars.json").apply { createNewFile() })
+        assertEquals(Outcome(false, 3), run { app.backup.save(file) })
+        app.store.delete(listOf(sms, mms))
+        assertFalse(app.store.hasStarred())
+        assertEquals(Outcome(true, 2, known = 1), run { app.backup.load(file) })
+        assertEquals(listOf("The address", "The door code"), app.store.starred().map { it.message.text })
+        for (one in app.store.starred()) assertTrue(app.store.star(one.message.key, false))
+        assertTrue(app.store.starred().isEmpty())
+        // Gone meanwhile
+        assertFalse(app.store.star(Key(false, 9_999), true))
+    }
+
+    @Test
     fun `export and import give the same messages back, once`() {
         FakeTelephony.sms(ANNA, "Line 1\nLine 2 \"quoted\" \\ 😀", now - 5000)
         FakeTelephony.sms(BEN, "Sent", now - 4000, Sms.MESSAGE_TYPE_SENT)

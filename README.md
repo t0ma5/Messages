@@ -17,6 +17,8 @@ Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. N
 - **Unread**: a list of only the conversations with new messages, in the menu.
 - **Notifications**: answer, mark as read, and copy a login code with one press. After the phone was restarted, those you have not read or swiped away come back, without a sound.
 - **Login codes** have a "Copy code" button in the conversation too, below the newest one.
+- **Star** a message to find it again, such as an address or a booking: hold it and press "Star". All of them are in the menu under "Starred". Stars are kept in Android's own store and are in the backups too.
+- **Do Not Disturb**: if you let favorites or contacts through there, their messages make a sound.
 - **Share menu**: when you share text from another app, Android can offer the people you write with. It only fills in the field, you press "Send". Android keeps their names for that, so with the app lock on they are not there.
 - **Unknown senders**, if you turn it on: who is not in your contacts and never got a message from you goes to a list of their own, without notifications. Login codes are still shown.
 - **Reactions of iPhones** are shown as "👍 to: See you at six" instead of 'Liked "See you at six"', and make no sound. English ones only.

@@ -61,6 +61,7 @@ data class Message(
     val isWaiting: Boolean = false,
     // It waited too long: the phone company has deleted it
     val isGone: Boolean = false,
+    val isStarred: Boolean = false,
 ) {
     val isMine get() = state != State.RECEIVED
 }
@@ -87,6 +88,7 @@ const val MMS_SELF = "insert-address-token"
 private const val CHUNK = 500
 private const val MAX_FOUND = 200
 private const val MAX_TEXT = 100_000
+private const val STARRED = "${TextBasedSmsColumns.LOCKED} != 0"
 
 private val simpleThreads: Uri = Threads.CONTENT_URI.buildUpon().appendQueryParameter("simple", "true").build()
 private val canonicalAddresses: Uri = "content://mms-sms/canonical-addresses".toUri()
@@ -208,12 +210,13 @@ class Store(private val context: Context) {
         }.firstOrNull() ?: -1
 
     private fun sms(where: String, args: Array<String>?, order: String?): List<Message> {
-        val columns = arrayOf(Sms._ID, Sms.THREAD_ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.TYPE, Sms.READ, Sms.DATE_SENT, Sms.SUBSCRIPTION_ID, Sms.STATUS, Sms.ERROR_CODE)
+        val columns = arrayOf(Sms._ID, Sms.THREAD_ID, Sms.ADDRESS, Sms.BODY, Sms.DATE, Sms.TYPE, Sms.READ, Sms.DATE_SENT, Sms.SUBSCRIPTION_ID, Sms.STATUS, Sms.ERROR_CODE, Sms.LOCKED)
         return resolver.rows(Sms.CONTENT_URI, columns, where, args, order) {
             Message(
                 Key(false, it.getLong(0)), it.getLong(1), it.text(2), it.text(3), it.getLong(4),
                 stateOf(it.getInt(5), if (it.isNull(9)) Sms.STATUS_NONE else it.getInt(9)),
                 it.getInt(6) != 0, it.getLong(7), if (it.isNull(8)) -1 else it.getInt(8), it.getInt(10),
+                isStarred = it.getInt(11) != 0,
             )
         }
     }
@@ -226,7 +229,7 @@ class Store(private val context: Context) {
     }
 
     private fun mms(where: String, args: Array<String>?, order: String?, withSender: Boolean): List<Message> {
-        val columns = arrayOf(Mms._ID, Mms.THREAD_ID, Mms.DATE, Mms.MESSAGE_BOX, Mms.READ, Mms.SUBJECT, Mms.SUBJECT_CHARSET, Mms.SUBSCRIPTION_ID, Mms.MESSAGE_TYPE, Mms.DATE_SENT, Mms.STATUS)
+        val columns = arrayOf(Mms._ID, Mms.THREAD_ID, Mms.DATE, Mms.MESSAGE_BOX, Mms.READ, Mms.SUBJECT, Mms.SUBJECT_CHARSET, Mms.SUBSCRIPTION_ID, Mms.MESSAGE_TYPE, Mms.DATE_SENT, Mms.STATUS, Mms.LOCKED)
         val kinds = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_WAITING, $MMS_RECEIVED) AND ${Mms.MESSAGE_BOX} != ${Mms.MESSAGE_BOX_DRAFTS}"
         val messages = resolver.rows(Mms.CONTENT_URI, columns, "($where) AND $kinds", args, order) {
             Message(
@@ -240,6 +243,7 @@ class Store(private val context: Context) {
                 it.getInt(4) != 0, it.getLong(9) * 1000, if (it.isNull(7)) -1 else it.getInt(7),
                 isWaiting = it.getInt(8) == MMS_WAITING,
                 isGone = it.getInt(8) == MMS_WAITING && it.getInt(10) == MMS_EXPIRED,
+                isStarred = it.getInt(11) != 0,
             )
         }
         val parts = parts(messages.map { it.key.id })
@@ -276,6 +280,27 @@ class Store(private val context: Context) {
         resolver.rows(Mms.Addr.getAddrUriForMessage("$mms"), arrayOf(Mms.Addr.ADDRESS), "${Mms.Addr.TYPE} = $MMS_FROM") { it.text(0) }
             .firstOrNull { it != MMS_SELF }.orEmpty()
 
+    // A star is what Android calls "locked": a mark for messages to keep. It has a place in its store and in backups.
+    fun star(key: Key, on: Boolean): Boolean {
+        val uri = ContentUris.withAppendedId(if (key.isMms) Mms.CONTENT_URI else Sms.CONTENT_URI, key.id)
+        return resolver.update(uri, contentValuesOf(TextBasedSmsColumns.LOCKED to if (on) 1 else 0), null, null) > 0
+    }
+
+    fun starred(): List<Found> {
+        val sms = sms("$STARRED AND ${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}", null, null)
+        val mms = mms(STARRED, null, null, withSender = false)
+        return (sms + mms).sortedByDescending { it.date }.withAddresses()
+    }
+
+    fun hasStarred(): Boolean =
+        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), STARRED, order = "${Sms._ID} LIMIT 1") { }.isNotEmpty() ||
+            resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), STARRED, order = "${Mms._ID} LIMIT 1") { }.isNotEmpty()
+
+    private fun List<Message>.withAddresses(): List<Found> {
+        val addresses = HashMap<Long, List<String>>()
+        return map { Found(it, addresses.getOrPut(it.thread) { addressesOf(it.thread) }) }
+    }
+
     // isWanted: false once something else is looked for
     fun find(words: String, thread: Long?, isWanted: () -> Boolean = { true }): List<Found> {
         val simple = simple(words)
@@ -285,8 +310,7 @@ class Store(private val context: Context) {
             .chunked(CHUNK).flatMap { sms("${Sms._ID} IN (${it.joinToString()})", null, null) }
         val mms = found(Mms.Part.CONTENT_URI, Mms.Part.MSG_ID, Mms.Part.TEXT, "${Mms.Part.CONTENT_TYPE} = 'text/plain'", null, simple, Int.MAX_VALUE, isWanted)
             .chunked(CHUNK).flatMap { mms("${Mms._ID} IN (${it.joinToString()})$inThread", null, null, withSender = false) }
-        val addresses = HashMap<Long, List<String>>()
-        return (sms + mms).sortedByDescending { it.date }.take(MAX_FOUND).map { Found(it, addresses.getOrPut(it.thread) { addressesOf(it.thread) }) }
+        return (sms + mms).sortedByDescending { it.date }.take(MAX_FOUND).withAddresses()
     }
 
     // SQLite is fast, but only knows that A and a are the same letter. So it looks through everything, and the app itself through
@@ -507,10 +531,11 @@ class Store(private val context: Context) {
         values.put(Mms.SUBJECT_CHARSET, MMS_UTF8)
     }
 
-    // Changes when messages come or go, or one that was on its way was sent. Not when one is read.
+    // Changes when messages come or go, one that was on its way was sent, or a star was set. Not when one is read.
     fun mark(): String = listOf(Sms.CONTENT_URI, Mms.CONTENT_URI).joinToString(" ") { uri ->
         val ids = resolver.rows(uri, arrayOf(BaseColumns._ID)) { it.getLong(0) }
-        "${ids.size} ${ids.maxOrNull() ?: 0}"
+        val starred = resolver.rows(uri, arrayOf(BaseColumns._ID), STARRED, order = "${BaseColumns._ID} ASC") { it.getLong(0) }
+        "${ids.size} ${ids.maxOrNull() ?: 0} ${starred.hashCode()}"
     } + " " + resolver.rows(
         Sms.CONTENT_URI, arrayOf(Sms._ID), "${Sms.TYPE} IN (${Sms.MESSAGE_TYPE_OUTBOX}, ${Sms.MESSAGE_TYPE_FAILED}, ${Sms.MESSAGE_TYPE_QUEUED})",
     ) { it.getLong(0) }.size

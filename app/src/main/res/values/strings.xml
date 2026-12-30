@@ -111,6 +111,10 @@
     <string name="copy">Copy</string>
     <string name="select_text">Select text</string>
     <string name="share">Share</string>
+    <string name="star">Star</string>
+    <string name="starred">Starred</string>
+    <string name="no_starred">Nothing starred</string>
+    <string name="not_starred">Android didn\'t take the star</string>
     <string name="details">Details</string>
     <string name="from">From</string>
     <string name="to">To</string>
