@@ -362,13 +362,48 @@ def copies_code_in_chat():
     see("Write a message", whole=True)
 
 
-def sounds():
-    """How often a notification of the app made a sound or shook the phone. Android writes that down itself."""
+def about_notices():
+    """What Android has written down about the notifications of the app. Not about the folder it puts several into."""
     out = adb("logcat", "-b", "events", "-d", check=False)
-    found = re.findall(r"notification_alert\s*: \[([^\]]*)\]", out)
-    mine = [line.rsplit(f"|{APP}|", 1)[1].split(",") for line in found if f"|{APP}|" in line]
-    # After the name of the notification: shakes, sounds, blinks
-    return sum("1" in (one[1], one[2]) for one in mine)
+    return [line for line in out.splitlines() if ("notification_enqueue" in line or "notification_alert" in line) and APP in line and "Aggregate" not in line]
+
+
+# In notification_alert, from Android 15 or so on: why there was no sound. This one: the app wanted it so.
+WANTED_SILENT = 2048
+
+
+def wish():
+    """What the app asked for with its last notification: "loud", "quiet", or None without any.
+    Not whether it could be heard: Android itself can mute one, for example when many come."""
+    last = None
+    for line in about_notices():
+        if "notification_enqueue" in line:
+            last = "quiet" if "groupKey=silent" in line else "loud"
+        else:
+            numbers = line.rsplit("|", 1)[1].rstrip("] ").split(",")
+            if len(numbers) >= 6 and int(numbers[5]) & WANTED_SILENT:
+                last = "quiet"
+    return last
+
+
+def sounds():
+    """How often one made a sound or shook the phone"""
+    alerts = [line.rsplit("|", 1)[1].split(",") for line in about_notices() if "notification_alert" in line]
+    # After the number of the app: shakes, sounds, blinks
+    return sum("1" in (one[1], one[2]) for one in alerts)
+
+
+def must_be(wanted):
+    # Android writes its part a moment later
+    time.sleep(4)
+    now, heard = wish(), sounds()
+    print(f"  asked for: {now}, made a sound: {heard}")
+    if now != wanted:
+        for line in about_notices():
+            print("  " + line[:150])
+        raise Problem(f"The app asked for {now}, not {wanted}")
+    if wanted == "quiet" and heard:
+        raise Problem("It made a sound")
 
 
 def forget_sounds():
@@ -382,15 +417,13 @@ def reacts():
     forget_sounds()
     sms(BEN, "Is this one loud?")
     saved("Is this one loud?")
-    wait("a sound for a normal message", sounds)
+    must_be("loud")
     clear_notices()
     forget_sounds()
     sms(BEN, 'Liked "See you at six"')
     saved('Liked "See you at six"')
     notified()
-    time.sleep(5)
-    if sounds():
-        raise Problem("A reaction made a sound")
+    must_be("quiet")
     shell("cmd statusbar expand-notifications")
     see("to: See you at six")
     picture("reaction")
@@ -524,9 +557,8 @@ def restarts():
     time.sleep(40)
     shell("wm dismiss-keyguard", check=False)
     notified(60)
-    time.sleep(5)
-    if sounds():
-        raise Problem("It came back with a sound")
+    must_be("quiet")
+    forget_sounds()
     shell("cmd statusbar expand-notifications")
     see("Not read before")
     picture("back after the restart")
@@ -536,7 +568,7 @@ def restarts():
     sms(BEN, "Good morning after the restart")
     saved("Good morning after the restart", seconds=90)
     wait("two notifications", lambda: len(notices()) >= 2)
-    wait("a sound for the new message", sounds)
+    must_be("loud")
 
 
 def keep_log(name):
@@ -598,7 +630,7 @@ def main():
             ("Send", sends),
             ("Send a long message", sends_long),
             ("Airplane mode, then try again", fails),
-            ("Restart: notifications come back, receive", restarts),
+            ("Notifications back after a restart", restarts),
         ]
         results += [run(*one) for one in (receiving if HALF == "receive" else sending) + [("No crash", no_crash)]]
     back = any(m[0] == RECEIVED and m[3] == "Sent from the app" for m in stored())
