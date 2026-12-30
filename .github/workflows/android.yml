@@ -53,7 +53,7 @@ jobs:
         run: |
           # They take about 2 minutes. If one hangs: where, and an end to it.
           (
-            sleep 330
+            sleep 480
             for id in $(jps -l | grep GradleWorkerMain | cut -d' ' -f1); do
               jstack "$id" | grep -A70 -E '^"(Test worker|main|SDK|DefaultDispatcher|arch_disk|Instr)'
               kill "$id"
@@ -200,9 +200,11 @@ jobs:
           if [ -n "$AGAIN" ]; then
             # In its place: the same page and the same link, with the new code, file and text
             if [ "$KIND" != --latest ]; then echo "::error::Only from main"; exit 1; fi
-            gh release view "v$version" --json tagName -q .tagName
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/v$version" -f sha="$GITHUB_SHA" -F force=true -q .object.sha
+            if [ "$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[].tagName')" != "v$version" ]; then
+              echo "::error::Only the newest release can be made again"; exit 1
+            fi
             gh release upload "v$version" files/*.apk --clobber
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/v$version" -f sha="$GITHUB_SHA" -F force=true -q .object.sha
             gh release edit "v$version" --title "$APP $version" --notes-file text.md --latest
             exit 0
           fi

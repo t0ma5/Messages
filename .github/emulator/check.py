@@ -455,7 +455,8 @@ def stars():
 
 def tells_the_number():
     """Do Not Disturb finds favorites by the number in the notification"""
-    return re.search(r"android\.people\.list=", shell("dumpsys notification --noredact")) is not None
+    records = shell("dumpsys notification --noredact").split("NotificationRecord(")[1:]
+    return any(f"pkg={APP} " in one.splitlines()[0] and "android.people.list=" in one for one in records)
 
 
 def reacts():

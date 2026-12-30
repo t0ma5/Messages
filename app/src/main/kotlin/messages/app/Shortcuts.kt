@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.util.Log
+import messages.app.data.Store
 import messages.app.data.canAnswer
 import messages.app.data.readable
 
@@ -53,8 +54,7 @@ class Shortcuts(private val app: MessagesApp) {
     fun clear() {
         try {
             val manager = manager ?: return
-            // Android also keeps those that a notification has used
-            val all = manager.getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED).map { it.id }
+            val all = manager.known()
             manager.removeAllDynamicShortcuts()
             manager.removeLongLivedShortcuts(all)
         } catch (e: RuntimeException) {
@@ -82,15 +82,18 @@ class Shortcuts(private val app: MessagesApp) {
     }
 }
 
-// These conversations are gone
-fun forgetPeople(context: Context, threads: Collection<Long>) {
-    if (threads.isEmpty()) return
+// Deleted conversations, also those that lost their messages one by one. Not on the main thread.
+fun forgetEmpty(context: Context, store: Store) {
     try {
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return
-        val names = threads.map { "$it" }
-        manager.removeDynamicShortcuts(names)
-        manager.removeLongLivedShortcuts(names)
+        val gone = manager.known().filter { id -> id.toLongOrNull()?.let(store::isEmpty) == true }
+        if (gone.isEmpty()) return
+        manager.removeDynamicShortcuts(gone)
+        manager.removeLongLivedShortcuts(gone)
     } catch (e: RuntimeException) {
         Log.e("Messages", "The people could not be taken back", e)
     }
 }
+
+// Android also keeps those that a notification has used
+private fun ShortcutManager.known(): List<String> = getShortcuts(ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED).map { it.id }

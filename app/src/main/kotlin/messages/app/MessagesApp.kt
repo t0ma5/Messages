@@ -88,6 +88,8 @@ class MessagesApp : Application() {
         scope.launch(Dispatchers.IO) {
             // Copies that were made for other apps
             File(cacheDir, SHARED).listFiles()?.forEach { it.delete() }
+            // In case the app was stopped right after the lock was turned on
+            if (settings.lock) shortcuts.clear()
             try {
                 loader.cleanUp()
                 autoBackup.cleanUp()

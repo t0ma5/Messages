@@ -19,7 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import messages.app.forgetPeople
+import messages.app.forgetEmpty
 
 // What was deleted, but can still come back. threads: whole conversations, with the time they were deleted.
 class Removal(val threads: Map<Long, Long>) {
@@ -156,9 +156,8 @@ class Library(private val context: Context, private val scope: CoroutineScope, p
                 removal.search?.join()
                 withContext(Dispatchers.IO) {
                     store.delete(removal.keys)
-                    val gone = removal.threads.keys.filter { store.isEmpty(it) }
-                    settings.forget(gone)
-                    forgetPeople(context, gone)
+                    settings.forget(removal.threads.keys.filter { store.isEmpty(it) })
+                    forgetEmpty(context, store)
                 }
                 // First the new list, then show it: otherwise the deleted ones would come back for a moment
                 read()

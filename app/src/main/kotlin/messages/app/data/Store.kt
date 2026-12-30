@@ -89,6 +89,8 @@ private const val CHUNK = 500
 private const val MAX_FOUND = 200
 private const val MAX_TEXT = 100_000
 private const val STARRED = "${TextBasedSmsColumns.LOCKED} != 0"
+private const val SHOWN_SMS = "${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}"
+private const val SHOWN_MMS = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_WAITING, $MMS_RECEIVED) AND ${Mms.MESSAGE_BOX} != ${Mms.MESSAGE_BOX_DRAFTS}"
 
 private val simpleThreads: Uri = Threads.CONTENT_URI.buildUpon().appendQueryParameter("simple", "true").build()
 private val canonicalAddresses: Uri = "content://mms-sms/canonical-addresses".toUri()
@@ -230,8 +232,7 @@ class Store(private val context: Context) {
 
     private fun mms(where: String, args: Array<String>?, order: String?, withSender: Boolean): List<Message> {
         val columns = arrayOf(Mms._ID, Mms.THREAD_ID, Mms.DATE, Mms.MESSAGE_BOX, Mms.READ, Mms.SUBJECT, Mms.SUBJECT_CHARSET, Mms.SUBSCRIPTION_ID, Mms.MESSAGE_TYPE, Mms.DATE_SENT, Mms.STATUS, Mms.LOCKED)
-        val kinds = "${Mms.MESSAGE_TYPE} IN ($MMS_SENT, $MMS_WAITING, $MMS_RECEIVED) AND ${Mms.MESSAGE_BOX} != ${Mms.MESSAGE_BOX_DRAFTS}"
-        val messages = resolver.rows(Mms.CONTENT_URI, columns, "($where) AND $kinds", args, order) {
+        val messages = resolver.rows(Mms.CONTENT_URI, columns, "($where) AND $SHOWN_MMS", args, order) {
             Message(
                 Key(true, it.getLong(0)), it.getLong(1), "", decode(it.text(5), it.getInt(6)), it.getLong(2) * 1000,
                 when (it.getInt(3)) {
@@ -287,14 +288,14 @@ class Store(private val context: Context) {
     }
 
     fun starred(): List<Found> {
-        val sms = sms("$STARRED AND ${Sms.TYPE} != ${Sms.MESSAGE_TYPE_DRAFT}", null, null)
+        val sms = sms("$STARRED AND $SHOWN_SMS", null, null)
         val mms = mms(STARRED, null, null, withSender = false)
         return (sms + mms).sortedByDescending { it.date }.withAddresses()
     }
 
     fun hasStarred(): Boolean =
-        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), STARRED, order = "${Sms._ID} LIMIT 1") { }.isNotEmpty() ||
-            resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), STARRED, order = "${Mms._ID} LIMIT 1") { }.isNotEmpty()
+        resolver.rows(Sms.CONTENT_URI, arrayOf(Sms._ID), "$STARRED AND $SHOWN_SMS", order = "${Sms._ID} LIMIT 1") { }.isNotEmpty() ||
+            resolver.rows(Mms.CONTENT_URI, arrayOf(Mms._ID), "$STARRED AND $SHOWN_MMS", order = "${Mms._ID} LIMIT 1") { }.isNotEmpty()
 
     private fun List<Message>.withAddresses(): List<Found> {
         val addresses = HashMap<Long, List<String>>()

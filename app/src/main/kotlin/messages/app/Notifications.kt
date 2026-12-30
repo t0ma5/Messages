@@ -48,7 +48,7 @@ class Notifications(private val app: MessagesApp) {
         val unread = app.store.unreadMessages(thread, isGroup)
         val newest = unread.lastOrNull() ?: return app.settings.tell(listOf(thread), false)
         if (app.settings.lock) {
-            tell(thread, locked(thread, newest.date).from(people, unread), isSilent)
+            tell(thread, locked(thread, newest.date), isSilent)
             return
         }
         val names = people.associateWith { app.contacts.nameNow(it) ?: readable(it) }
@@ -70,16 +70,12 @@ class Notifications(private val app: MessagesApp) {
         val address = people.singleOrNull()
         if (address != null && canAnswer(address)) builder.addAction(reply(thread, address))
         builder.addAction(action(R.string.mark_read, intent(NotificationReceiver.READ, thread), thread, NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ))
+        // Do Not Disturb can let favorites or contacts through. Android looks for them by the number, not by the name.
+        // Only the one who wrote last: in a group a favorite would let all the others through too. Not with the app lock: other apps can read this.
+        val sender = newest.address.ifEmpty { address.orEmpty() }
+        if (canAnswer(sender)) builder.addPerson(Person.Builder().setUri(Uri.fromParts("tel", sender, null).toString()).build())
         // The app lock may have been turned on meanwhile
-        tell(thread, (if (app.settings.lock) locked(thread, newest.date) else builder).from(people, unread), isSilent)
-    }
-
-    // Do Not Disturb can let favorites or contacts through. Android looks for them by these numbers, not by the names. It shows them nowhere,
-    // so they are there with the app lock too.
-    private fun NotificationCompat.Builder.from(people: List<String>, unread: List<Message>): NotificationCompat.Builder {
-        val senders = unread.map { it.address.ifEmpty { people.singleOrNull().orEmpty() } }.distinct().filter(::canAnswer)
-        for (address in senders) addPerson(Person.Builder().setUri(Uri.fromParts("tel", address, null).toString()).build())
-        return this
+        tell(thread, if (app.settings.lock) locked(thread, newest.date) else builder, isSilent)
     }
 
     private fun tell(thread: Long, builder: NotificationCompat.Builder, isSilent: Boolean) {
@@ -160,6 +156,7 @@ class Notifications(private val app: MessagesApp) {
     }
 
     // The app lock was turned on: what is there already tells too much. Something is still waiting, so it only loses its words, without a sound.
+    @Synchronized
     fun hide() {
         app.shortcuts.clear()
         for (shown in manager.activeNotifications) {

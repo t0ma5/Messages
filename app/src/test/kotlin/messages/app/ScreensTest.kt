@@ -523,12 +523,30 @@ class ScreensTest {
             assertTrue(people.dynamicShortcuts.single { it.id == "$thread" }.categories.isNullOrEmpty())
         }
 
+        // In a group only the one who wrote last: a favorite must not let the others through
+        val group = FakeTelephony.threadOf(listOf(ANNA, BEN))
+        FakeTelephony.mms(listOf(ANNA, BEN), ANNA, "First", now - 20_000)
+        FakeTelephony.mms(listOf(ANNA, BEN), BEN, "Second", now - 10_000)
+        FakeTelephony.db.execSQL("UPDATE pdu SET read = 0")
+        app.notifications.cancel(anna)
+        app.notifications.arrived(group)
+        assertEquals(listOf(BEN), numbers())
+        app.notifications.cancel(group)
+        app.notifications.arrived(anna)
+
+        // The last message of a conversation is deleted
+        val posti = FakeTelephony.threadOf(listOf("Posti"))
+        rule.runOnUiThread { app.library.finish(app.library.remove(setOf(app.store.messages(posti, 1, false).messages.single().key))) }
+        waitFor { people.dynamicShortcuts.none { it.id == "$posti" } }
+        assertEquals(2, people.dynamicShortcuts.size)
+
         rule.runOnUiThread { app.settings.lock = true }
         app.notifications.hide()
         assertTrue(people.dynamicShortcuts.isEmpty())
         assertNull(notes.activeNotifications.single().notification.shortcutId)
         app.notifications.arrived(anna)
-        assertEquals(listOf(ANNA), numbers())
+        // Other apps can read a notification, so the number is not in it either
+        assertFalse(notes.activeNotifications.single().notification.extras.containsKey(Notification.EXTRA_PEOPLE_LIST))
         assertNull(app.shortcuts.publish(anna))
         assertTrue(people.dynamicShortcuts.isEmpty())
     }

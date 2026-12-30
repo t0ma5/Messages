@@ -79,7 +79,7 @@ Later that day, in 0.1.16 too, which was made again under the same number by dec
   A person put on the home screen by hand stays there until it is removed by hand.
 
 - **Favorites get through Do Not Disturb**, if Android is set so. It looks for them by the number (`tel:`) in the notification, and there was only a name. Found in a report about Goodwy's Messages.
-  The number is in the notification with the app lock on too, but Android shows it nowhere.
+  In a group only the one who wrote last counts. With the app lock on the number is left out, because apps for watches and the like can read notifications. So favorites don't get through then.
 - **Stars** for messages: in the menu of a message, "Starred" below it, and a page in the main menu as long as there are any. Android's store has a place for it, the column `locked`, so nothing is kept in
   the app, and other SMS apps may show it too. Export, import and the automatic backup have it. Only the SMS app can set one. Deleting a message or a conversation takes its stars along, with the usual "Undo".
 
