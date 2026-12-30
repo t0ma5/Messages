@@ -189,15 +189,17 @@ With one, only this app can read it, so an export asks each time.
 
 ## On an emulator
 
-`.github/workflows/emulator.yml` tries a release on Android 11 and 17, only when started by hand. It takes the APK from the releases and builds nothing.
+`.github/workflows/emulator.yml` tries the app on Android 11 and 17. **Each release goes through it first**, with exactly the file that will be published, installed over the version before. If a check
+fails, nothing is published. If only the emulator had a bad day, "Re-run failed jobs" tries it again. It can also be started by hand for a release that is out already, or for a build that isn't published:
 `.github/emulator/check.py` presses what is on the screen, as a person would, and the emulator gets made-up SMS: updating, receiving, "Copy code", "Reply", unread ones, phone
 numbers, sending, airplane mode, a restart, stars, the share menu with the app lock. The table with the results is on the page of the run, the pictures are below it.
 
 ```
 gh workflow run emulator.yml -R t0ma5/Messages --ref main
+gh workflow run android.yml -R t0ma5/Messages --ref main -f emulator=true
 ```
 
-Run it after each release that changes sending, receiving or notifications.
+Until 30 December it only ran after a release, so a bug would have been out already.
 
 ## The picture in the README
 

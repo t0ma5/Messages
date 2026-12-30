@@ -12,6 +12,11 @@ on:
         description: "Only to make a release again that is already out, such as 0.1.16. It takes the place of the old one. Empty: the next number"
         default: ""
 
+      emulator:
+        description: "Try it on the emulators without publishing it. A release is always tried first"
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -118,6 +123,21 @@ jobs:
       - name: Check the version
         run: |
           [[ "$APP_VERSION" =~ ^0\.1\.[0-9]+$ ]]
+      # Here and not at the end: a missing text should show at once
+      - name: Check the text
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Test versions count too. Empty before the first release.
+          last=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[].tagName')
+          if [ -n "$last" ]; then
+            git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last"
+          fi
+          if grep -q TODO docs/RELEASE.md || { [ -n "$last" ] && git diff --quiet "$last" HEAD -- docs/RELEASE.md; }; then
+            echo "::error::docs/RELEASE.md still needs the text for this release"
+            exit 1
+          fi
       - name: Release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -155,10 +175,19 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
-  # Only runs when started by hand with "release"
+  # Exactly the file that will be published, installed over the version people have now
+  emulator:
+    if: inputs.release || inputs.emulator
+    needs: build
+    uses: ./.github/workflows/emulator.yml
+    with:
+      artifact: Messages_${{ inputs.version || format('0.1.{0}', github.run_number) }}
+
+  # Only runs when started by hand with "release", and only if everything before it went well.
+  # If an emulator had a bad day: "Re-run failed jobs" on the page of the run tries it again with the same file.
   release:
     if: inputs.release
-    needs: [tests, lint, build]
+    needs: [tests, lint, build, emulator]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -168,17 +197,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Check the text
-        run: |
-          # Test versions count too. Empty before the first release.
-          last=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[].tagName')
-          if [ -n "$last" ]; then
-            git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last"
-          fi
-          if grep -q TODO docs/RELEASE.md || { [ -n "$last" ] && git diff --quiet "$last" HEAD -- docs/RELEASE.md; }; then
-            echo "::error::docs/RELEASE.md still needs the text for this release"
-            exit 1
-          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: "*_${{ env.APP_VERSION }}"

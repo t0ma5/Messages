@@ -1,8 +1,15 @@
 name: Emulator
 
-# Tries a release on a pretend phone: receiving, sending, notifications, updating, a restart.
-# Only when started by hand. It builds nothing and publishes nothing, it takes the APK from the releases.
+# Tries the app on a pretend phone: receiving, sending, notifications, updating, a restart.
+# It builds nothing and publishes nothing. android.yml starts it before a release, with the APK it has just built.
+# Started by hand it takes one from the releases.
 on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: "The APK of the same run. It is installed over the newest release"
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -16,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: emulator-${{ github.ref }}
+  group: emulator-${{ github.ref }}-${{ inputs.artifact }}
   cancel-in-progress: true
 
 # Actions are pinned to commit SHAs (tag in the comment), so a moved tag can't change what runs
@@ -34,17 +41,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Get the APKs
+      - name: Get the APK of this run
+        if: inputs.artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: new
+      - name: Get the APKs from the releases
         env:
+          ARTIFACT: ${{ inputs.artifact }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           BEFORE: ${{ inputs.before }}
         run: |
           gh release list --exclude-drafts --limit 50 --json tagName -q '.[].tagName' | sort -Vr > all.txt
-          new="${VERSION:-$(head -1 all.txt)}"
-          old="${BEFORE:-$(grep -Fx -A1 -- "$new" all.txt | sed -n 2p)}"
-          mkdir new old
-          gh release download "$new" -p "*.apk" -D new
+          mkdir -p new old
+          if [ -n "$ARTIFACT" ]; then
+            old=$(head -1 all.txt)
+          else
+            new="${VERSION:-$(head -1 all.txt)}"
+            old="${BEFORE:-$(grep -Fx -A1 -- "$new" all.txt | sed -n 2p)}"
+            gh release download "$new" -p "*.apk" -D new
+          fi
           if [ -n "$old" ]; then gh release download "$old" -p "*.apk" -D old; fi
           ls -l new old
       # Without it the emulator is far too slow
@@ -71,3 +89,5 @@ jobs:
         with:
           name: emulator-${{ matrix.android }}-${{ matrix.half }}
           path: emulator-results
+          # When it is tried again
+          overwrite: true
