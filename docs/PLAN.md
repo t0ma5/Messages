@@ -6,9 +6,9 @@ English only, dark by default. No internet permission, no Google Play services, 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
 **28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. All of it was read through by a second
-model and corrected. It builds on GitHub since 26 December and makes a signed APK. On a phone the app lock, the backup with a password and the search work. Sending and receiving were not tried there yet, so no step is done. 0.1.15 is out as a test version. The one after it is the first that isn't called a test version any more, by decision of the owner.
+model and corrected. It builds on GitHub since 26 December and makes a signed APK. On a phone the app lock, the backup with a password and the search work. Sending and receiving were not tried there yet, so no step is done. 0.1.16 is out, the first that isn't called a test version any more, by decision of the owner.
 
-On an emulator with Android 11 and 17, all checks of 0.1.15 are green: sending, long messages, "Reply", airplane mode and "Try again", receiving, also closed, after an update and after a restart.
+On an emulator with Android 11 and 17, all checks of 0.1.16 are green: sending, long messages, "Reply", airplane mode and "Try again", receiving, also closed, after an update and after a restart, copying codes, quiet reactions, and notifications that come back.
 **All versions before 0.1.15 have a bug in sending:** messages go out, but stay at "Sending", and after 10 minutes count as "Not sent". "Try again" then sends them twice.
 Android begins every message with the error number -1, and the app only expected 0. The pretend store of the tests now does the same as Android.
 
@@ -65,6 +65,9 @@ Ideas from looking through the features and requests of QUIK, another SMS app. N
   Android tells when one is swiped away, so that one stays away, as does what was read or muted.
 - **"Copy code" in the conversation**, below the newest message with a code, among the last 20. Older codes don't work any more. The same rules as in the notification, and the copied code is marked as sensitive too.
 - **Reactions make no sound**, always, without a setting. Whether it is one is decided by the message that has just arrived, not by the newest one: a real message at the same moment still makes its sound.
+
+On Android 17 a real message can stay without a sound too: the system mutes some by itself ("notification cooldown"), seen on the emulator for normal messages also before a restart. The app asks for the sound each time.
+Notifications also come back when the app was force stopped in Android's settings and is opened again: from Android 15 on it is told the same as after a restart.
 
 Looked at and left out: scheduled messages (Android may delay them, and nothing goes out while the phone is off), blocked words, automatic deletion of old messages, a widget, signatures, themes for each contact.
 
