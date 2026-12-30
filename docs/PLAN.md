@@ -6,7 +6,7 @@ English only, dark by default. No internet permission, no Google Play services, 
 A step is done when its tests are green. Nothing is built, locally or on GitHub, before the owner says so.
 
 **28 December 2026:** all steps are written, with tests. Step 4 (receiving MMS) and the parts under "Added on 28 December" are new. All of it was read through by a second
-model and corrected. It builds on GitHub since 26 December and makes a signed APK. On a phone the app lock, the backup with a password and the search work. Sending and receiving were not tried there yet, so no step is done. 0.1.15 is out as a test version.
+model and corrected. It builds on GitHub since 26 December and makes a signed APK. On a phone the app lock, the backup with a password and the search work. Sending and receiving were not tried there yet, so no step is done. 0.1.15 is out as a test version. The one after it is the first that isn't called a test version any more, by decision of the owner.
 
 On an emulator with Android 11 and 17, all checks of 0.1.15 are green: sending, long messages, "Reply", airplane mode and "Try again", receiving, also closed, after an update and after a restart.
 **All versions before 0.1.15 have a bug in sending:** messages go out, but stay at "Sending", and after 10 minutes count as "Not sent". "Try again" then sends them twice.
@@ -56,6 +56,17 @@ After 0.1.13:
   So a number without a 0 in countries that have none, such as Norway, Denmark or the USA, is only found with its country. Android's own rules (`PhoneNumberUtils`) say whether a number
   exists, for the country of the SIM card. The box shows the number before anything happens, and "Call" only opens the phone app.
 - **Unread**: a page of its own like the archive, in the menu as long as something is unread. Who is in "Unknown senders" or in the archive isn't in it.
+
+## Added on 30 December 2026
+
+Ideas from looking through the features and requests of QUIK, another SMS app. No code was taken over.
+
+- **Notifications come back after a restart**, without a sound. Android forgets them when the phone is turned off. The app keeps the numbers of the conversations that have one right now.
+  Android tells when one is swiped away, so that one stays away, as does what was read or muted.
+- **"Copy code" in the conversation**, below the newest message with a code, among the last 20. Older codes don't work any more. The same rules as in the notification, and the copied code is marked as sensitive too.
+- **Reactions make no sound**, always, without a setting. Whether it is one is decided by the message that has just arrived, not by the newest one: a real message at the same moment still makes its sound.
+
+Looked at and left out: scheduled messages (Android may delay them, and nothing goes out while the phone is off), blocked words, automatic deletion of old messages, a widget, signatures, themes for each contact.
 
 Taken over from Gallery and Contacts, not asked again: the name of the package, Android 11 and up, new code instead of a fork,
 AGPL-3.0, tests on GitHub.
@@ -166,7 +177,11 @@ numbers, sending, airplane mode, a restart. The table with the results is on the
 gh workflow run emulator.yml -R t0ma5/Messages --ref main
 ```
 
-Run it after each release that changes sending, receiving or notifications, before the release is called more than a test version.
+Run it after each release that changes sending, receiving or notifications.
+
+## The picture in the README
+
+`ReadmeTest.kt` takes the screens on GitHub, `docs/pictures.json` says which ones are shown. The script that puts them into phones is the one for all the owner's apps, it is not in this repo.
 
 ## Only a real phone can show
 
@@ -183,7 +198,8 @@ Run it after each release that changes sending, receiving or notifications, befo
 | Import and export | yes |
 | Receiving MMS, contact cards | yes |
 | Sending MMS, group messages to all | later, only if missed |
-| Copy a code from the notification | yes |
+| Copy a code | yes, from the notification and in the conversation |
+| Notifications after a restart | yes, without a sound |
 | Blocked numbers | yes, Android's list |
 | Phone numbers in messages can be pressed | yes, with a country or a 0 at the beginning |
 | Only unread ones | yes |
@@ -191,7 +207,7 @@ Run it after each release that changes sending, receiving or notifications, befo
 | Blocked words, spam folder | later |
 | Swipe to delete, to mark as unread | yes |
 | Delayed sending | yes, a setting |
-| Reactions of iPhones | shown, in English. Not sent |
+| Reactions of iPhones | shown, in English, without a sound. Not sent |
 | Scheduled messages | later |
 | Automatic backup | yes |
 | Bin | no, by decision |

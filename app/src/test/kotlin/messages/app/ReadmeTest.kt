@@ -13,13 +13,10 @@ import android.net.Uri
 import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Telephony.Sms
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Duration
@@ -61,10 +58,10 @@ class FakeContacts : ContentProvider() {
     override fun getType(uri: Uri): String? = null
 }
 
-// Makes the pages for docs/pictures/make.py: the real app, with made-up people and messages
+// Makes the screens for docs/pictures.json: the real app, with made-up people and messages
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], shadows = [FakeSms::class], qualifiers = "w360dp-h740dp-xhdpi")
+@Config(sdk = [36], shadows = [FakeSms::class], qualifiers = "w400dp-h800dp-xhdpi")
 class ReadmeTest {
     @get:Rule(order = 0)
     val phone = object : ExternalResource() {
@@ -88,7 +85,8 @@ class ReadmeTest {
             got(EMMA, "The one at 9:12, platform 4", 6 * minute)
             got(EMMA, "The way from the station: https://example.com/lake", 5 * minute, read = false)
             got(OSCAR, "Got the tickets, see you at the door", 48 * minute, read = false)
-            got("Library", "The book you reserved is ready. Code 482913", day + 90 * minute)
+            got("Library", "The book you reserved is ready. It waits for you until Friday", day + 90 * minute)
+            got("Library", "Your code to log in is 739205", 3 * 60 * minute)
             wrote(MUM, "Landed safely, call you tonight", 2 * day)
             got(LEO, "The bike is fixed. You can pick it up whenever you like", 3 * day)
             FakeTelephony.mms(listOf(EMMA, OSCAR), OSCAR, "Who has the board game?", now - 4 * day)
@@ -126,12 +124,10 @@ class ReadmeTest {
     }
 
     @Test
-    fun `search in the light theme`() {
-        rule.runOnUiThread { (rule.activity.application as MessagesApp).settings.light = true }
+    fun `a code to log in`() {
         waitForText("Leo")
-        rule.onNodeWithContentDescription("Search").performClick()
-        rule.onNode(hasSetTextAction()).performTextInput("train")
-        waitForText("Which train")
-        picture("search")
+        rule.onNodeWithText("Your code to log in", substring = true).performClick()
+        waitForText("Copy code")
+        picture("code")
     }
 }

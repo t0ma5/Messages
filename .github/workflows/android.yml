@@ -173,8 +173,8 @@ jobs:
           grep -q "SHA-256 digest: ec4bf8316be22ed88d2308fa4707e6744dc35456131c05f72500571394f2573f" signature.txt
       - name: Publish
         env:
-          # From another branch than main only a draft. A test version until it was tried on a phone, then --latest
-          KIND: ${{ github.ref == 'refs/heads/main' && '--prerelease' || '--draft' }}
+          # From another branch than main only a draft
+          KIND: ${{ github.ref == 'refs/heads/main' && '--latest' || '--draft' }}
         run: |
           version="0.1.$GITHUB_RUN_NUMBER"
           sed "s/VERSION/$version/g" docs/RELEASE.md > text.md

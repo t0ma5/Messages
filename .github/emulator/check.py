@@ -335,6 +335,51 @@ def copies_code():
     see("Write a message", whole=True)
 
 
+def copies_code_in_chat():
+    close_app()
+    sms(DORA, "Your next code is 739205")
+    saved("Your next code is 739205")
+    open_chat("Your next code is 739205")
+    press("Copy code")
+    time.sleep(8)
+    press("Write a message")
+    key("PASTE")
+    see("739205", whole=True)
+    picture("copy code in the conversation")
+    for _ in range(6):
+        key("DEL")
+    see("Write a message", whole=True)
+
+
+def reacts():
+    """A reaction of an iPhone: shown, but without a sound"""
+    close_app()
+    sms(BEN, "Is this one loud?")
+    saved("Is this one loud?")
+    notified()
+    if is_quiet():
+        raise Problem("A normal message is quiet")
+    start_app()
+    press("Is this one loud?", whole=False)
+    see("Write a message", whole=True)
+    close_app()
+    sms(BEN, 'Liked "See you at six"')
+    saved('Liked "See you at six"')
+    notified()
+    if not is_quiet():
+        raise Problem("A reaction is loud")
+
+
+def is_quiet():
+    # "silent" is the group androidx puts those into that make no sound
+    out = shell("dumpsys notification --noredact")
+    mine = [part for part in out.split("NotificationRecord(")[1:] if f"pkg={APP} " in part.split("\n")[0]]
+    if not mine:
+        raise Problem("No notification to look at")
+    # Android 16 and up can put several into a group of its own, then only the first line still has the one of the app
+    return all("g:silent" in part or "groupKey=silent" in part for part in mine)
+
+
 def answers():
     """An answer from the notification, while the app is closed"""
     close_app()
@@ -443,6 +488,18 @@ def fails():
 
 def restarts():
     """The phone was restarted and nobody has opened the app yet"""
+    close_app()
+    sms(DORA, "Swiped away before")
+    saved("Swiped away before")
+    notified()
+    shell("cmd statusbar expand-notifications")
+    press("Clear all")
+    close_shade()
+    wait("the notifications to go", lambda: not notices())
+    sms(CARL, "Not read before")
+    saved("Not read before")
+    notified()
+    time.sleep(3)
     keep_log("before restart")
     adb("reboot")
     time.sleep(20)
@@ -450,9 +507,21 @@ def restarts():
     wait("Android to start", lambda: shell("getprop sys.boot_completed", check=False).strip() == "1", 300)
     # Until the pretend phone network is there
     time.sleep(40)
+    shell("wm dismiss-keyguard", check=False)
+    notified(60)
+    if not is_quiet():
+        raise Problem("It came back with a sound")
+    shell("cmd statusbar expand-notifications")
+    see("Not read before")
+    picture("back after the restart")
+    if find("Swiped away before"):
+        raise Problem("Swiped away, but it came back")
+    close_shade()
     sms(BEN, "Good morning after the restart")
     saved("Good morning after the restart", seconds=90)
-    notified()
+    wait("two notifications", lambda: len(notices()) >= 2)
+    if is_quiet():
+        raise Problem("The new message is quiet")
 
 
 def keep_log(name):
@@ -502,6 +571,8 @@ def main():
             ("Receive a long message", long_message),
             ("Receive other letters", letters),
             ("Copy code", copies_code),
+            ("Copy code in the conversation", copies_code_in_chat),
+            ("Quiet reactions", reacts),
             ("List of unread ones", unread),
             ("Phone number in a message", numbers),
         ]
@@ -510,7 +581,7 @@ def main():
             ("Send", sends),
             ("Send a long message", sends_long),
             ("Airplane mode, then try again", fails),
-            ("Receive after a restart", restarts),
+            ("Restart: notifications come back, receive", restarts),
         ]
         results += [run(*one) for one in (receiving if HALF == "receive" else sending) + [("No crash", no_crash)]]
     back = any(m[0] == RECEIVED and m[3] == "Sent from the app" for m in stored())

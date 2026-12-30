@@ -2,9 +2,9 @@
 
 Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. No internet permission, no Google Play services, no ads, no tracking.
 
-**[Download the test version](https://github.com/t0ma5/Messages/releases)**, about 3 MB. Open the APK on the phone to install it. Sending and receiving, picture messages too, have not been tried on a real phone yet, so don't use it as your only SMS app.
+**[Download the latest version](https://github.com/t0ma5/Messages/releases/latest)**, about 3 MB. Open the APK on the phone to install it. SMS are checked on emulators with Android 11 and 17. Picture messages have not been tried with a real phone company yet.
 
-![Three phones: the list of conversations, a conversation about a trip to a lake, and a search in the light theme](docs/pictures/phone.png)
+![Three phones: the list of conversations, a conversation about a trip to a lake, and a login code with the button "Copy code" below it](docs/pictures/phone.png)
 
 <sub>The pages are from the real app. The people and messages are made up.</sub>
 
@@ -15,9 +15,10 @@ Minimalist SMS app with privacy in mind, for Android 11+ on phones with arm64. N
 - **Write**: long messages, two SIMs (the name of the one that sends is next to "Send", press it to change), to several people at once (everyone gets a message of their own), "Not sent" with "Try again", delivery reports. If you turn on **Wait before sending**, each message waits 5 seconds with "Undo". Answers from the notification go out at once.
 - **Phone numbers** in messages can be pressed: call, write or copy. Numbers with a country (+44 ...) or a 0 at the beginning. "Call" opens the phone app with the number in it, it never calls by itself.
 - **Unread**: a list of only the conversations with new messages, in the menu.
-- **Notifications**: answer, mark as read, and copy a login code with one press.
+- **Notifications**: answer, mark as read, and copy a login code with one press. After the phone was restarted, those you have not read or swiped away come back, without a sound.
+- **Login codes** have a "Copy code" button in the conversation too, below the newest one.
 - **Unknown senders**, if you turn it on: who is not in your contacts and never got a message from you goes to a list of their own, without notifications. Login codes are still shown.
-- **Reactions of iPhones** are shown as "👍 to: See you at six" instead of 'Liked "See you at six"'. English ones only.
+- **Reactions of iPhones** are shown as "👍 to: See you at six" instead of 'Liked "See you at six"', and make no sound. English ones only.
 - **Search** in all conversations or in one. "jose" finds "José" too, and the other way round.
 - **Delete with undo** for 5 seconds. After that a message is gone for good.
 - **Block** numbers with the list of the phone.

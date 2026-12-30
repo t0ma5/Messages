@@ -7,6 +7,8 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -36,6 +38,8 @@ import java.io.File
 import java.time.Duration
 import messages.app.data.parseNotice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -412,6 +416,81 @@ class ScreensTest {
             assertNull(one.extras.getCharSequence(Notification.EXTRA_TEXT))
             assertNull(one.extras.getParcelableArray(Notification.EXTRA_MESSAGES))
         }
+    }
+
+    @Test
+    fun `notifications come back after a restart, without a sound`() {
+        waitForText("Great. The way")
+        shadowOf(app).grantPermissions(POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val anna = FakeTelephony.threadOf(listOf(ANNA))
+        fun shown() = manager.activeNotifications.map { it.notification }
+        fun isSilent(one: Notification) = one.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY && one.group != null
+        app.notifications.arrived(anna)
+        assertFalse(isSilent(shown().single()))
+        assertNotNull(shown().single().deleteIntent)
+
+        // Android forgets them without telling
+        manager.cancelAll()
+        app.notifications.restore()
+        assertTrue(isSilent(shown().single()))
+        assertTrue(shown().single().actions.isNotEmpty())
+        // There already: it stays as it is
+        app.notifications.arrived(anna)
+        app.notifications.restore()
+        assertFalse(isSilent(shown().single()))
+
+        // Still there, so it was a new one
+        app.notifications.dismissed(anna)
+        assertEquals(setOf("$anna"), app.settings.told)
+        rule.runOnUiThread { app.settings.mute(listOf(anna), true) }
+        manager.cancelAll()
+        app.notifications.restore()
+        assertTrue(shown().isEmpty())
+        rule.runOnUiThread { app.settings.mute(listOf(anna), false) }
+
+        // Swiped away
+        app.notifications.dismissed(anna)
+        app.notifications.restore()
+        assertTrue(shown().isEmpty())
+
+        // Read on another way
+        app.notifications.arrived(anna)
+        manager.cancelAll()
+        app.store.markRead(anna)
+        app.notifications.restore()
+        assertTrue(shown().isEmpty())
+    }
+
+    @Test
+    fun `a reaction makes no sound`() {
+        waitForText("Great. The way")
+        shadowOf(app).grantPermissions(POST_NOTIFICATIONS)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val ben = FakeTelephony.threadOf(listOf(BEN))
+        FakeTelephony.sms(BEN, "Liked “See you”", now, read = false)
+        app.notifications.arrived(ben, isSilent = true)
+        val quiet = manager.activeNotifications.single().notification
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, quiet.groupAlertBehavior)
+        FakeTelephony.sms(BEN, "Are you there?", now + 1, read = false)
+        app.notifications.arrived(ben)
+        assertEquals(Notification.GROUP_ALERT_ALL, manager.activeNotifications.single().notification.groupAlertBehavior)
+    }
+
+    @Test
+    fun `copy the newest code in a conversation`() {
+        FakeTelephony.sms("Posti", "Your new code is 739205", now - 1_000)
+        FakeTelephony.sms("Posti", "Thank you for using Posti", now)
+        rule.runOnUiThread { app.library.refresh() }
+        waitForText("Thank you for using")
+        rule.onNodeWithText("Thank you for using", substring = true).performClick()
+        waitForText("Copy code")
+        picture("code")
+        // Only one, although the older message has a code too
+        rule.onNodeWithText("Copy code").performClick()
+        val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals("739205", clip.getItemAt(0).text.toString())
+        assertTrue(clip.description.extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE))
     }
 
     @Test

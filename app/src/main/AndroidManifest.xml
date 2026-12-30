@@ -15,7 +15,7 @@
     <!-- Which SIM cards there are -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- So the automatic backup goes on after the phone was turned off -->
+    <!-- After the phone was turned off: the automatic backup goes on, and notifications come back -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- For the app lock -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -96,6 +96,15 @@
         <receiver
             android:name=".NotificationReceiver"
             android:exported="false" />
+
+        <!-- Only Android itself can send this -->
+        <receiver
+            android:name=".StartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- "I can't talk now" of the phone app -->
         <service

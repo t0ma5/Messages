@@ -92,6 +92,7 @@ import messages.app.data.Link
 import messages.app.data.canAnswer
 import messages.app.data.countryOf
 import messages.app.data.findAll
+import messages.app.data.findCode
 import messages.app.data.knownNumber
 import messages.app.data.readable
 
@@ -109,6 +110,7 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
     val scope = rememberCoroutineScope()
     var people by remember { mutableStateOf<List<String>?>(null) }
     var page by remember { mutableStateOf<Page?>(null) }
+    var codes by remember { mutableStateOf<Map<Key, String>>(emptyMap()) }
     var limit by rememberSaveable { mutableIntStateOf(STEP) }
     // The message a search has found, until it is on the screen
     var target by rememberSaveable { mutableStateOf(place.date) }
@@ -129,8 +131,9 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
     LaunchedEffect(thread, limit, people) {
         val isGroup = (people ?: return@LaunchedEffect).size > 1
         snapshotFlow { app.library.version }.conflate().collect {
-            io { app.store.messages(thread, limit, isGroup) }?.let { read ->
+            io { app.store.messages(thread, limit, isGroup).let { it to codesIn(it.messages) } }?.let { (read, found) ->
                 app.contacts.load(read.messages.map { it.address }.filter { it.isNotEmpty() })
+                codes = found
                 page = read
             }
         }
@@ -161,6 +164,8 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
             if (count > 0 && last > count - 20 && page?.hasMore == true && limit <= count + STEP / 2) limit += STEP
         }
     }
+    // Only the newest one has a button: the others don't work any more
+    val withCode = shown?.firstOrNull { it.key in codes }?.key
     val newest = shown?.firstOrNull()
     LaunchedEffect(newest?.key) {
         // Whoever reads older messages isn't torn away from them, unless they have just written something
@@ -183,7 +188,7 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
         } else {
             LazyColumn(Modifier.weight(1f).page().align(Alignment.CenterHorizontally), list, PaddingValues(horizontal = SidePadding, vertical = 12.dp), reverseLayout = true) {
                 itemsIndexed(shown, { _, message -> "${message.key.isMms} ${message.key.id}" }) { i, message ->
-                    MessageItem(app, access, messages, message, country, open, newer = shown.getOrNull(i - 1), older = shown.getOrNull(i + 1), isGroup = people.orEmpty().size > 1)
+                    MessageItem(app, access, messages, message, country, open, newer = shown.getOrNull(i - 1), older = shown.getOrNull(i + 1), isGroup = people.orEmpty().size > 1, code = if (message.key == withCode) codes[message.key] else null)
                 }
             }
         }
@@ -203,6 +208,12 @@ fun ChatPage(app: MessagesApp, access: Access, messages: Messages, place: Place.
         }
     }
 }
+
+// Not further back: who looks for a code has just got it
+private const val RECENT = 20
+
+private fun codesIn(messages: List<Message>): Map<Key, String> =
+    messages.take(RECENT).filter { !it.isMine }.mapNotNull { message -> findCode(message.text)?.let { message.key to it } }.toMap()
 
 private class Closing {
     var isDeleted = false
@@ -305,7 +316,7 @@ private fun ChatTitle(app: MessagesApp, access: Access, messages: Messages, thre
 }
 
 @Composable
-private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, message: Message, country: String, open: (Place) -> Unit, newer: Message?, older: Message?, isGroup: Boolean) {
+private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, message: Message, country: String, open: (Place) -> Unit, newer: Message?, older: Message?, isGroup: Boolean, code: String?) {
     val colors = MaterialTheme.colorScheme
     val today = LocalDate.now()
     val day = timeOf(message.date).toLocalDate()
@@ -327,6 +338,7 @@ private fun MessageItem(app: MessagesApp, access: Access, messages: Messages, me
         }
         Column(Modifier.fillMaxWidth(0.84f).align(if (message.isMine) Alignment.End else Alignment.Start), horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
             Bubble(app, access, messages, message, country, open) { showsTime = !showsTime }
+            if (code != null) LineButton(stringResource(R.string.copy_code), { copy(app, code, isSecret = true) }, Modifier.padding(vertical = 6.dp))
             if (isLast || showsTime || message.state == State.FAILED || message.state == State.SENDING) StateRow(app, access, message)
         }
     }

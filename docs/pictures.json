@@ -1,0 +1,7 @@
+[
+  { "file": "pictures/phone.png", "show": [
+    { "phone": "readme-list.png", "caption": "Conversations" },
+    { "phone": "readme-conversation.png", "caption": "One conversation" },
+    { "phone": "readme-code.png", "caption": "Login codes" }
+  ] }
+]

@@ -23,8 +23,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import messages.app.data.Key
 import messages.app.data.UNKNOWN_SENDER
 import messages.app.data.findCode
+import messages.app.data.findReaction
 import messages.app.data.parseNotice
 
 // Android gives a receiver about 10 seconds and keeps the app alive until then
@@ -88,15 +90,15 @@ class SmsReceiver : BroadcastReceiver() {
             app.notifications.unsaved(address, text)
             return
         }
-        arrived(app, message.thread)
+        arrived(app, message.thread, isReaction = findReaction(message.text) != null)
     }
 }
 
-// Out of the archive, and a notification unless it is muted or open already
-suspend fun arrived(app: MessagesApp, thread: Long) {
+// Out of the archive, and a notification unless it is muted or open already. Without a sound for a reaction ("👍 to: ...").
+suspend fun arrived(app: MessagesApp, thread: Long, isReaction: Boolean = false) {
     app.settings.archive(listOf(thread), false)
     app.library.refreshSafely()
-    if (app.openThread != thread && thread.toString() !in app.settings.muted && !isQuiet(app, thread)) app.notifications.arrived(thread)
+    if (app.openThread != thread && thread.toString() !in app.settings.muted && !isQuiet(app, thread)) app.notifications.arrived(thread, isSilent = isReaction)
 }
 
 // From someone nobody knows, if those have a list of their own. A code to log in is still told: it is waited for.
@@ -142,7 +144,9 @@ class LoadedReceiver : BroadcastReceiver() {
             // As a group message it can be in another conversation than its notice was
             if (arrival.before != null && arrival.before != arrival.thread) app.notifications.cancel(arrival.before)
             // Who has pressed "Load" sees on the page that it didn't work
-            if (arrival.isLoaded || isAuto) arrived(app, arrival.thread) else app.library.refreshSafely()
+            val message = arrival.id?.let { app.store.unreadMessages(arrival.thread, isGroup = false).firstOrNull { one -> one.key == Key(true, it) } }
+            val isReaction = message != null && message.attachments.isEmpty() && findReaction(message.text) != null
+            if (arrival.isLoaded || isAuto) arrived(app, arrival.thread, isReaction) else app.library.refreshSafely()
         }
     }
 
@@ -231,6 +235,7 @@ class NotificationReceiver : BroadcastReceiver() {
                     app.store.markRead(thread)
                 }
             }
+            GONE -> work(context) { app -> app.notifications.dismissed(thread) }
             COPY -> {
                 val code = intent.getStringExtra(TEXT) ?: return
                 copy(context, code, isSecret = true)
@@ -246,6 +251,7 @@ class NotificationReceiver : BroadcastReceiver() {
         const val READ = "messages.app.READ"
         const val REPLY = "messages.app.REPLY"
         const val COPY = "messages.app.COPY"
+        const val GONE = "messages.app.GONE"
         const val TEXT = "text"
         const val ADDRESS = "address"
     }
@@ -260,6 +266,14 @@ fun copy(context: Context, text: String, isSecret: Boolean = false) {
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
     // From Android 13 on, Android says so itself
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+}
+
+// The phone was turned on again
+class StartReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        work(context) { app -> if (app.isSmsApp) app.notifications.restore() }
+    }
 }
 
 // "I can't talk now": the phone app gives the number and the words

@@ -19,7 +19,10 @@ private val webCode = Regex("""^@\S+ #([A-Za-z\d]{4,10})""", RegexOption.MULTILI
 private const val NEAR = 60
 
 // null if it isn't sure: no button is better than one that copies an amount or a phone number
-fun findCode(text: String): String? {
+fun findCode(whole: String): String? {
+    // Someone liked a message with a code: that one was told already
+    if (findReaction(whole) != null) return null
+    val text = whole.take(SEARCHED)
     webCode.find(text)?.let { return it.groupValues[1] }
     val words = codeWords.findAll(text).map { it.range }.toList()
     if (words.isEmpty()) return null

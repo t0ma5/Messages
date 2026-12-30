@@ -31,7 +31,8 @@ private const val DAY = 24 * 60 * 60 * 1000L
 private const val TOO_LONG = 5 * 60 * 1000L
 
 // thread: where something can be seen now. isLoaded: false if the message is still waiting. before: where its notice was.
-class Arrival(val thread: Long, val isLoaded: Boolean, val before: Long? = null)
+// id: the number of the loaded message.
+class Arrival(val thread: Long, val isLoaded: Boolean, val before: Long? = null, val id: Long? = null)
 
 // Loads picture messages. Android itself gets them from the phone company and puts them into a file of this app, so this
 // app doesn't have to go online. load and loaded wait for the store: not on the main thread.
@@ -104,7 +105,7 @@ class Loader(private val context: Context, private val scope: CoroutineScope, pr
             }
             isLoaded = true
             confirm(waiting, message, isAuto)
-            return store.threadOfMms(saved)?.let { Arrival(it, true, before) }
+            return store.threadOfMms(saved)?.let { Arrival(it, true, before, saved) }
         } catch (e: IOException) {
             Log.e("Messages", "A picture message can't be read", e)
             return store.threadOfMms(id)?.let { Arrival(it, false) }

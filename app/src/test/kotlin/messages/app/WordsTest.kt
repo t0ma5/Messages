@@ -54,6 +54,7 @@ class WordsTest {
         assertNull(findCode("See you at 1830, bring 2000 candles"))
         assertNull(findCode("Your code gives you 1500 € off"))
         assertNull(findCode("Code? Call +358401234567"))
+        assertNull(findCode("Liked “Your code is 482913”"))
         assertNull(findCode("The opinion of 1234 people"))
         assertNull(findCode(""))
     }

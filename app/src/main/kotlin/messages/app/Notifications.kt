@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -39,14 +40,15 @@ class Notifications(private val app: MessagesApp) {
 
     private val canShow get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || app.checkSelfPermission(POST_NOTIFICATIONS) == PERMISSION_GRANTED
 
-    // Waits for the store: not on the main thread
-    fun arrived(thread: Long) {
+    // Waits for the store: not on the main thread. One after the other: the last one to show something has then also read last.
+    @Synchronized
+    fun arrived(thread: Long, isSilent: Boolean = false) {
         val people = app.store.addressesOf(thread)
         val isGroup = people.size > 1
         val unread = app.store.unreadMessages(thread, isGroup)
-        val newest = unread.lastOrNull() ?: return
+        val newest = unread.lastOrNull() ?: return app.settings.tell(listOf(thread), false)
         if (app.settings.lock) {
-            show(thread.toString(), locked(thread, newest.date).build())
+            tell(thread, locked(thread, newest.date), isSilent)
             return
         }
         val names = people.associateWith { app.contacts.nameNow(it) ?: readable(it) }
@@ -69,7 +71,38 @@ class Notifications(private val app: MessagesApp) {
         if (address != null && canAnswer(address)) builder.addAction(reply(thread, address))
         builder.addAction(action(R.string.mark_read, intent(NotificationReceiver.READ, thread), thread, NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ))
         // The app lock may have been turned on meanwhile
-        show(thread.toString(), if (app.settings.lock) locked(thread, newest.date).build() else builder.build())
+        tell(thread, if (app.settings.lock) locked(thread, newest.date) else builder, isSilent)
+    }
+
+    private fun tell(thread: Long, builder: NotificationCompat.Builder, isSilent: Boolean) {
+        if (!canShow) return
+        // First, so that it is known even if the phone stops right after
+        app.settings.tell(listOf(thread), true)
+        show(thread.toString(), builder.setSilent(isSilent).build())
+    }
+
+    // The phone was turned on again: those that were there before, without a sound. What was read or swiped away stays away.
+    fun restore() {
+        for (name in app.settings.told) {
+            val thread = name.toLongOrNull() ?: continue
+            if (name in app.settings.muted) continue
+            try {
+                synchronized(this) {
+                    // Otherwise a new message was faster
+                    if (!isShown(thread)) arrived(thread, isSilent = true)
+                }
+            } catch (e: RuntimeException) {
+                Log.e("Messages", "A notification could not come back", e)
+            }
+        }
+    }
+
+    private fun isShown(thread: Long) = manager.activeNotifications.any { it.tag == thread.toString() }
+
+    // Swiped away. Unless a new one came in the meantime. Can wait for "arrived": not on the main thread.
+    @Synchronized
+    fun dismissed(thread: Long) {
+        if (!isShown(thread)) app.settings.tell(listOf(thread), false)
     }
 
     // Not from whom, and no buttons: they would work without unlocking
@@ -107,7 +140,10 @@ class Notifications(private val app: MessagesApp) {
     private fun problem(tag: String, thread: Long?, title: String, text: String, isOnlyCopy: Boolean = false) =
         show(tag, builder(PROBLEMS, thread).setAutoCancel(!isOnlyCopy).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).build())
 
-    fun cancel(thread: Long) = manager.cancel(thread.toString(), 0)
+    fun cancel(thread: Long) {
+        app.settings.tell(listOf(thread), false)
+        manager.cancel(thread.toString(), 0)
+    }
 
     // The conversation was opened
     fun opened(thread: Long) {
@@ -133,7 +169,11 @@ class Notifications(private val app: MessagesApp) {
     private fun builder(channel: String, thread: Long?): NotificationCompat.Builder {
         val open = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (thread != null) open.setData(address(thread)).putExtra(EXTRA_THREAD, thread)
+        // Android tells when it is swiped away, but not when the phone is turned off
+        val gone = if (thread == null || channel != MESSAGES) null else
+            PendingIntent.getBroadcast(app, thread.toInt(), intent(NotificationReceiver.GONE, thread), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(app, channel)
+            .setDeleteIntent(gone)
             .setSmallIcon(R.drawable.ic_notification)
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))

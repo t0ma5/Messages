@@ -49,6 +49,10 @@ class Settings(context: Context) {
     var trusted by Saved<Set<String>>(store, "trusted", emptySet())
         private set
 
+    // Have a notification right now. Android forgets those when the phone is turned off.
+    var told by Saved<Set<String>>(store, "told", emptySet())
+        private set
+
     // Also called while a message arrives, so two threads could change the same set
     @Synchronized
     fun pin(threads: Collection<Long>, on: Boolean) {
@@ -70,6 +74,11 @@ class Settings(context: Context) {
         trusted = trusted.with(threads, on)
     }
 
+    @Synchronized
+    fun tell(threads: Collection<Long>, on: Boolean) {
+        told = told.with(threads, on)
+    }
+
     // Everything that was changed is on the disk after this. Not on the main thread.
     fun writeNow() {
         store.edit(commit = true) { }
@@ -80,6 +89,7 @@ class Settings(context: Context) {
         mute(threads, false)
         archive(threads, false)
         trust(threads, false)
+        tell(threads, false)
     }
 
     private fun Set<String>.with(threads: Collection<Long>, on: Boolean): Set<String> {
